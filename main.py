@@ -1,12 +1,12 @@
 import pygame, sys, time, random, colorsys, math
 from pygame.math import Vector2
 from pygame.locals import *
-from .player import Player
-from .background import Background
-from .button import Button
-from .bean import Bean
-from .utils import clamp
-from .utils import checkCollisions
+from player import Player
+from background import Background
+from button import Button
+from bean import Bean
+from utils import clamp
+from utils import checkCollisions
 
 
 def main():
@@ -20,13 +20,16 @@ def main():
     font_small = pygame.font.Font('data/fonts/font.otf', 32)
     font_20 = pygame.font.Font('data/fonts/font.otf', 20)
     # get some images
-    shop = pygame.image.load('data/gfx/shop.png')
-    shop_bg = pygame.image.load('data/gfx/shop_bg.png')
     retry_button = pygame.image.load('data/gfx/retry_button.png')
     logo = pygame.image.load('data/gfx/logo.png')
     title_bg = pygame.image.load('data/gfx/bg.png')
     title_bg.fill((255, 30.599999999999998, 0.0), special_flags=pygame.BLEND_ADD)
     shadow = pygame.image.load('data/gfx/shadow.png')
+    # Talent icons
+    double_jump_icon = pygame.image.load('data/gfx/flap_indicator.png')
+    magnet_icon = pygame.image.load('data/gfx/beanup_indicator.png')
+    thick_skin_icon = pygame.image.load('data/gfx/speed_indicator.png')
+    feather_icon = pygame.image.load('data/gfx/null_indicator.png')
     # get sounds
     flapfx = pygame.mixer.Sound("data/sfx/flap.wav")
     upgradefx = pygame.mixer.Sound("data/sfx/upgrade.wav")
@@ -39,16 +42,32 @@ def main():
     # creating a new object player
     player = Player()
     beans = []
-    buttons = []
-    # adding three buttons
-    for i in range(3): buttons.append(Button())
-    # now simply loading images based off of indexes in the list
-    buttons[0].typeIndicatorSprite = pygame.image.load('data/gfx/flap_indicator.png')
-    buttons[0].price = 5   
-    buttons[1].typeIndicatorSprite = pygame.image.load('data/gfx/speed_indicator.png')
-    buttons[1].price = 5 
-    buttons[2].typeIndicatorSprite = pygame.image.load('data/gfx/beanup_indicator.png')
-    buttons[2].price = 30
+    # Talent system variables
+    talents = {
+        'double_jump': False,
+        'magnet': False,
+        'thick_skin': False,
+        'feather': False
+    }
+    talent_counts = {
+        'double_jump': 0,
+        'magnet': 0,
+        'thick_skin': 0,
+        'feather': 0
+    }
+    talent_icons = {
+        'double_jump': double_jump_icon,
+        'magnet': magnet_icon,
+        'thick_skin': thick_skin_icon,
+        'feather': feather_icon
+    }
+    # Card variables
+    card_pool = ['double_jump', 'magnet', 'thick_skin', 'feather']
+    current_cards = []
+    card_selected = False
+    card_selection_active = False
+    # Jump count for double jump
+    jump_count = 0
     # getting 5 beans
     for i in range(5): beans.append(Bean())
     # now looping through the beans list
@@ -169,17 +188,21 @@ def main():
             DISPLAY.blit(bean.sprite, (bean.position.x, bean.position.y + camOffset))
         
         DISPLAY.blit(pygame.transform.rotate(player.currentSprite, clamp(player.velocity.y, -10, 5)*rotOffset), (player.position.x,player.position.y + camOffset))
-        DISPLAY.blit(shop_bg, (0, 0))
-        pygame.draw.rect(DISPLAY,(81,48,20),(21,437,150*(health/100),25))
-        DISPLAY.blit(shop, (0, 0))
         
-        for button in buttons:
-            DISPLAY.blit(button.sprite, (220 + (buttons.index(button)*125), 393))
-            priceDisplay = font_small.render(str(button.price), True, (0,0,0))
-            DISPLAY.blit(priceDisplay, (262 + (buttons.index(button)*125), 408))
-            levelDisplay = font_20.render('Lvl. ' + str(button.level), True, (200,200,200))
-            DISPLAY.blit(levelDisplay, (234 + (buttons.index(button)*125), 441))
-            DISPLAY.blit(button.typeIndicatorSprite, (202 + (buttons.index(button)*125), 377))
+        # Display health bar
+        pygame.draw.rect(DISPLAY,(81,48,20),(21,437,150*(health/100),25))
+        
+        # Display talent icons (always show above card selection UI)
+        icon_x = 10
+        for talent, unlocked in talents.items():
+            if unlocked:
+                DISPLAY.blit(talent_icons[talent], (icon_x, 10))
+                # Display talent count
+                count_text = font_20.render(str(talent_counts[talent]), True, (0, 0, 0))
+                count_x = icon_x + talent_icons[talent].get_width() - count_text.get_width() - 5
+                count_y = 10 + talent_icons[talent].get_height() - count_text.get_height() - 5
+                DISPLAY.blit(count_text, (count_x, count_y))
+                icon_x += talent_icons[talent].get_width() + 5
         beanCountDisplay = font_small.render(str(beanCount).zfill(7), True, (0,0,0))
         DISPLAY.blit(beanCountDisplay, (72, 394))
         if dead:
@@ -187,33 +210,62 @@ def main():
             deathMessage = font_small.render("RETRY", True, (0, 0, 0))
             DISPLAY.blit(deathMessage, (24, 8))
         
-        height = round(-(player.position.y - startingHeight)/DISPLAY.get_height())
+        # Check if card selection is active
+        if not card_selection_active:
+            height = round(-(player.position.y - startingHeight)/DISPLAY.get_height())
  
-        player.position.x += player.velocity.x*dt
-        if player.position.x + player.currentSprite.get_size()[0] > 640:
-            player.velocity.x = -abs(player.velocity.x)
-            player.currentSprite = player.leftSprite
-            rotOffset = 5
-        if player.position.x < 0:
-            player.velocity.x = abs(player.velocity.x)
-            player.currentSprite = player.rightSprite
-            rotOffset = -5
-        if jump and not dead:
-            player.velocity.y = -flapForce
-            pygame.mixer.Sound.play(flapfx)
-        player.position.y += player.velocity.y*dt
-        player.velocity.y = clamp(player.velocity.y + player.acceleration*dt, -99999999999, 50)
+            player.position.x += player.velocity.x*dt
+            if player.position.x + player.currentSprite.get_size()[0] > 640:
+                player.velocity.x = -abs(player.velocity.x)
+                player.currentSprite = player.leftSprite
+                rotOffset = 5
+            if player.position.x < 0:
+                player.velocity.x = abs(player.velocity.x)
+                player.currentSprite = player.rightSprite
+                rotOffset = -5
+            if jump and not dead:
+                if talents['double_jump']:
+                    if jump_count < 2:
+                        player.velocity.y = -flapForce
+                        pygame.mixer.Sound.play(flapfx)
+                        jump_count += 1
+                else:
+                    if jump_count == 1:
+                        player.velocity.y = -flapForce
+                        pygame.mixer.Sound.play(flapfx)
+                        jump_count = 2  # Set jump count after single jump
+            # Reset jump count when landing (velocity is positive)
+            if player.velocity.y > 0:
+                jump_count = 1  # Reset to 1 to allow at least one jump
+            player.position.y += player.velocity.y*dt
+            # Apply feather talent (gravity halved)
+            gravity = player.acceleration * 0.5 if talents['feather'] else player.acceleration
+            player.velocity.y = clamp(player.velocity.y + gravity*dt, -99999999999, 50)
 
-        health -= 0.2*dt
-        if health <= 0 and not dead:
-            dead = True
-            pygame.mixer.Sound.play(deadfx)
+            health -= 0.2*dt
+            if health <= 0 and not dead:
+                if talents['thick_skin']:
+                    # Use thick skin to survive
+                    talents['thick_skin'] = False
+                    health = 100
+                else:
+                    dead = True
+                    pygame.mixer.Sound.play(deadfx)
             
 
         for bean in beans:
             if bean.position.y + camOffset + 90 > DISPLAY.get_height():
                 bean.position.y -= DISPLAY.get_height()*2
                 bean.position.x = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width())
+            if talents['magnet']:
+                # Magnet effect: beans move towards player
+                dx = player.position.x - bean.position.x
+                dy = player.position.y - bean.position.y
+                distance = math.hypot(dx, dy)
+                if distance < 200:  # Only activate within range
+                    speed = 5
+                    bean.position.x += dx/distance * speed * dt
+                    bean.position.y += dy/distance * speed * dt
             if (checkCollisions(player.position.x, player.position.y, player.currentSprite.get_width(), player.currentSprite.get_height(), bean.position.x, bean.position.y, bean.sprite.get_width(), bean.sprite.get_height())):
                 dead = False
                 pygame.mixer.Sound.play(beanfx)
@@ -221,25 +273,44 @@ def main():
                 health = 100
                 bean.position.y -= DISPLAY.get_height() - random.randrange(0, 200)
                 bean.position.x = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width())
+        # Check if bean count reaches 10
+        if beanCount >= 10 and not card_selection_active:
+            beanCount = 0
+            card_selection_active = True
+            # Randomly select 3 cards from pool
+            current_cards = random.sample(card_pool, 3)
 
-        for button in buttons:
-            buttonX,buttonY = 220 + (buttons.index(button)*125), 393
-            if clicked and not dead and checkCollisions(mouseX, mouseY, 3, 3, buttonX, buttonY, button.sprite.get_width(), button.sprite.get_height()):
-                if (beanCount >= button.price):
+        # Card selection logic
+        if card_selection_active:
+            # Draw card selection UI
+            pygame.draw.rect(DISPLAY, (0, 0, 0, 128), (0, 0, DISPLAY.get_width(), DISPLAY.get_height()))
+            # Draw 3 cards
+            card_width = 150
+            card_height = 200
+            card_x = (DISPLAY.get_width() - card_width*3 - 20*2)/2
+            card_y = (DISPLAY.get_height() - card_height)/2
+            for i, card in enumerate(current_cards):
+                # Card background
+                pygame.draw.rect(DISPLAY, (255, 255, 255), (card_x, card_y, card_width, card_height))
+                pygame.draw.rect(DISPLAY, (0, 0, 0), (card_x, card_y, card_width, card_height), 2)
+                # Card icon
+                icon = talent_icons[card]
+                icon_x = card_x + (card_width - icon.get_width())/2
+                icon_y = card_y + 20
+                DISPLAY.blit(icon, (icon_x, icon_y))
+                # Card name
+                card_name = font_20.render(card.replace('_', ' ').title(), True, (0, 0, 0))
+                name_x = card_x + (card_width - card_name.get_width())/2
+                name_y = card_y + icon.get_height() + 30
+                DISPLAY.blit(card_name, (name_x, name_y))
+                # Check for card click
+                if clicked and checkCollisions(mouseX, mouseY, 3, 3, card_x, card_y, card_width, card_height):
+                    talents[card] = True
+                    talent_counts[card] += 1
+                    card_selection_active = False
                     pygame.mixer.Sound.play(upgradefx)
-                    button.level += 1
-                    beanCount -= button.price
-                    button.price = round(button.price*2.5)
-                    if (buttons.index(button) == 0):
-                        flapForce *= 1.5
-                    if (buttons.index(button) == 1):
-                        player.velocity.x *= 1.5
-                    if (buttons.index(button) == 2):
-                        oldBeanMultipler = beanMultiplier
-                        beanMultiplier += 10
-                        for i in range(beanMultiplier):
-                            beans.append(Bean())
-                            beans[-1].position.xy = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width()), player.position.y - DISPLAY.get_height() - random.randrange(0, 200)
+                # Move to next card position
+                card_x += card_width + 20
         
         if dead and clicked and checkCollisions(mouseX, mouseY, 3, 3, 4, 4, retry_button.get_width(), retry_button.get_height()):
             health = 100
@@ -250,14 +321,22 @@ def main():
             height = 0
             flapForce = 3
             beanMultiplier = 5
-            buttons = []
-            for i in range(3): buttons.append(Button())
-            buttons[0].typeIndicatorSprite = pygame.image.load('data/gfx/flap_indicator.png')
-            buttons[0].price = 5   
-            buttons[1].typeIndicatorSprite = pygame.image.load('data/gfx/speed_indicator.png')
-            buttons[1].price = 5 
-            buttons[2].typeIndicatorSprite = pygame.image.load('data/gfx/beanup_indicator.png')
-            buttons[2].price = 30
+            # Reset talents
+            talents = {
+                'double_jump': False,
+                'magnet': False,
+                'thick_skin': False,
+                'feather': False
+            }
+            talent_counts = {
+                'double_jump': 0,
+                'magnet': 0,
+                'thick_skin': 0,
+                'feather': 0
+            }
+            jump_count = 0
+            card_selection_active = False
+            current_cards = []
             beans = []
             for i in range(5): beans.append(Bean())
             for bean in beans:
