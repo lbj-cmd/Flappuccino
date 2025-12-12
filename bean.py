@@ -4,4 +4,3 @@ class Bean:
         self.sprite = pygame.image.load('data/gfx/bean.png')
         self.position = pygame.Vector2()
         self.position.xy
-        self.attracted = False  # New variable for magnet effect

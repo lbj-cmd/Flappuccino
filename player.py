@@ -9,7 +9,3 @@ class Player:
     rightSprite = pygame.image.load('data/gfx/player.png')
     leftSprite = pygame.transform.flip(rightSprite, True, False)
     currentSprite = rightSprite
-    # New variables for double jump
-    can_double_jump = False
-    jumps = 0
-    max_jumps = 1

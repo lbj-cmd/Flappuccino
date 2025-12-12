@@ -7,6 +7,7 @@ from button import Button
 from bean import Bean
 from utils import clamp
 from utils import checkCollisions
+from ring_buffer import RingBuffer
 
 
 def main():
@@ -34,10 +35,6 @@ def main():
     deadfx = pygame.mixer.Sound("data/sfx/dead.wav")
     # colors
     WHITE=(255,255,255) # constant
-    # Card colors
-    CARD_COLOR = (200, 200, 200)
-    CARD_HOVER_COLOR = (150, 150, 255)
-    CARD_TEXT_COLOR = (0, 0, 0)
     # variables
     rotOffset = -5
     # creating a new object player
@@ -68,20 +65,16 @@ def main():
     flapForce = 3
     beanMultiplier = 5
     dead = False
-    paused = False
-    # Talent cards
-    talents = [
-        {"name": "Double Jump", "description": "Allow double jump", "icon": None, "effect": "double_jump"},
-        {"name": "Magnet", "description": "Beans attract to player", "icon": None, "effect": "magnet"},
-        {"name": "Thick Skin", "description": "Resist one death", "icon": None, "effect": "thick_skin"},
-        {"name": "Feather", "description": "Half gravity", "icon": None, "effect": "feather"}
-    ]
-    selected_cards = []
-    acquired_talents = []
     # we need the framerate and then the time
     framerate = 60
     last_time = time.time()
     splashScreenTimer = 0
+    # 环形缓冲区相关变量
+    state_buffer = RingBuffer(300)
+    backtracking = False
+    backtrack_available = 3
+    backtrack_index = 0
+    speed_multiplier = 1.0
     #splash screen
     # playing a sound
     pygame.mixer.Sound.play(flapfx)
@@ -158,205 +151,213 @@ def main():
         keys = pygame.key.get_pressed()
         # get events
         for event in pygame.event.get():
-            if event.type==pygame.KEYDOWN and event.key==K_SPACE and not paused:
+            if event.type==pygame.KEYDOWN and event.key==K_SPACE and not backtracking:
                 jump = True
+            if event.type == pygame.KEYUP and event.key==K_SPACE and backtracking:
+                backtracking = False
+                backtrack_available -= 1  # Use one backtrack attempt
+                dead = False  # Resume game play
+                # Reduce player speed by 8%
+                speed_multiplier *= 0.92
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 clicked = True
-            if clicked and mouseY < DISPLAY.get_height() - 90 and not paused:
+            if clicked and mouseY < DISPLAY.get_height() - 90 and not backtracking:
                 jump = True
             if event.type==QUIT:
                 pygame.quit()
                 sys.exit()
         
-        if not paused:
-            camOffset = -player.position.y + DISPLAY.get_height()/2 - player.currentSprite.get_size()[1]/2
-            
-            DISPLAY.fill(WHITE)
-            for o in bg:
-                o.setSprite(((player.position.y/50) % 100) / 100)
-                DISPLAY.blit(o.sprite, (0, o.position))
+        camOffset = -player.position.y + DISPLAY.get_height()/2 - player.currentSprite.get_size()[1]/2
+        
+        DISPLAY.fill(WHITE)
+        for o in bg:
+            o.setSprite(((player.position.y/50) % 100) / 100)
+            DISPLAY.blit(o.sprite, (0, o.position))
 
-            # Draw acquired talent icons in top-left corner
-            icon_size = 32
-            icon_spacing = 5
-            start_x = 10
-            start_y = 10
-            for talent in acquired_talents:
-                # Create a simple icon for each talent
-                icon_surface = pygame.Surface((icon_size, icon_size))
-                icon_surface.fill((200, 200, 200))
-                pygame.draw.rect(icon_surface, (0, 0, 0), (0, 0, icon_size, icon_size), 2)
+        color = colorsys.hsv_to_rgb(((player.position.y/50) % 100) / 100,0.5,0.5)
+        currentHeightMarker = font.render(str(height), True, (color[0]*255, color[1]*255, color[2]*255, 50 ))
+        DISPLAY.blit(currentHeightMarker, (DISPLAY.get_width()/2 - currentHeightMarker.get_width()/2, camOffset + round((player.position.y - startingHeight)/DISPLAY.get_height())*DISPLAY.get_height() + player.currentSprite.get_height() - 40))
+        
+        for bean in beans:
+            DISPLAY.blit(bean.sprite, (bean.position.x, bean.position.y + camOffset))
+        
+        DISPLAY.blit(pygame.transform.rotate(player.currentSprite, clamp(player.velocity.y, -10, 5)*rotOffset), (player.position.x,player.position.y + camOffset))
+        DISPLAY.blit(shop_bg, (0, 0))
+        pygame.draw.rect(DISPLAY,(81,48,20),(21,437,150*(health/100),25))
+        DISPLAY.blit(shop, (0, 0))
+        
+        for button in buttons:
+            DISPLAY.blit(button.sprite, (220 + (buttons.index(button)*125), 393))
+            priceDisplay = font_small.render(str(button.price), True, (0,0,0))
+            DISPLAY.blit(priceDisplay, (262 + (buttons.index(button)*125), 408))
+            levelDisplay = font_20.render('Lvl. ' + str(button.level), True, (200,200,200))
+            DISPLAY.blit(levelDisplay, (234 + (buttons.index(button)*125), 441))
+            DISPLAY.blit(button.typeIndicatorSprite, (202 + (buttons.index(button)*125), 377))
+        beanCountDisplay = font_small.render(str(beanCount).zfill(7), True, (0,0,0))
+        DISPLAY.blit(beanCountDisplay, (72, 394))
+        # 显示剩余回溯次数
+        backtrackDisplay = font_20.render(f"Backtrack: {backtrack_available}/3", True, (0,0,0))
+        DISPLAY.blit(backtrackDisplay, (4, 4))
+        # 显示当前速度比例
+        speedDisplay = font_20.render(f"Speed: {round(speed_multiplier*100)}%", True, (0,0,0))
+        DISPLAY.blit(speedDisplay, (4, 24))
+        if dead and backtrack_available == 0:
+            DISPLAY.blit(retry_button, (4, 4))
+            deathMessage = font_small.render("RETRY", True, (0, 0, 0))
+            DISPLAY.blit(deathMessage, (24, 8))
+        
+        height = round(-(player.position.y - startingHeight)/DISPLAY.get_height())
+ 
+        # 存储游戏状态到环形缓冲区
+        if not dead and not backtracking:
+            state = {
+                'player_position': player.position.xy,
+                'player_velocity': player.velocity.xy,
+                'player_sprite': player.currentSprite,
+                'health': health,
+                'height': height,
+                'beanCount': beanCount,
+                'flapForce': flapForce,
+                'bean_states': [{'position': bean.position.xy} for bean in beans]
+            }
+            state_buffer.append(state)
+        # Handle backtracking
+        if backtracking:
+            # Determine rewind speed based on backtrack attempts used
+            if backtrack_available == 3:  # 1st backtrack
+                base_rewind_speed = 3  # 3x speed
+            elif backtrack_available == 2:  # 2nd backtrack
+                base_rewind_speed = 2  # 2x speed
+            else:  # 3rd backtrack
+                base_rewind_speed = 1.5  # 1.5x speed
+            
+            # Only rewind when spacebar is held
+            if keys[pygame.K_SPACE]:
+                # Adjust speed based on spacebar press
+                rewind_speed = base_rewind_speed * 3  # 3x faster when holding space
                 
-                # Draw talent symbol
-                if talent == "double_jump":
-                    pygame.draw.circle(icon_surface, (0, 255, 0), (icon_size//2, icon_size//4), 5)
-                    pygame.draw.circle(icon_surface, (0, 255, 0), (icon_size//2, 3*icon_size//4), 5)
-                elif talent == "magnet":
-                    pygame.draw.circle(icon_surface, (255, 0, 0), (icon_size//2, icon_size//2), 8)
-                    pygame.draw.line(icon_surface, (255, 0, 0), (icon_size//2, 0), (icon_size//2, icon_size), 2)
-                    pygame.draw.line(icon_surface, (255, 0, 0), (0, icon_size//2), (icon_size, icon_size//2), 2)
-                elif talent == "thick_skin":
-                    pygame.draw.rect(icon_surface, (0, 0, 255), (icon_size//4, icon_size//4, icon_size//2, icon_size//2))
-                elif talent == "feather":
-                    pygame.draw.polygon(icon_surface, (255, 255, 0), [(icon_size//2, 0), (icon_size, icon_size), (0, icon_size)])
-                
-                DISPLAY.blit(icon_surface, (start_x, start_y))
-                start_x += icon_size + icon_spacing
-
-            color = colorsys.hsv_to_rgb(((player.position.y/50) % 100) / 100,0.5,0.5)
-            currentHeightMarker = font.render(str(height), True, (color[0]*255, color[1]*255, color[2]*255, 50 ))
-            DISPLAY.blit(currentHeightMarker, (DISPLAY.get_width()/2 - currentHeightMarker.get_width()/2, camOffset + round((player.position.y - startingHeight)/DISPLAY.get_height())*DISPLAY.get_height() + player.currentSprite.get_height() - 40))
-            
-            for bean in beans:
-                DISPLAY.blit(bean.sprite, (bean.position.x, bean.position.y + camOffset))
-            
-            DISPLAY.blit(pygame.transform.rotate(player.currentSprite, clamp(player.velocity.y, -10, 5)*rotOffset), (player.position.x,player.position.y + camOffset))
-            beanCountDisplay = font_small.render(str(beanCount).zfill(7), True, (0,0,0))
-            DISPLAY.blit(beanCountDisplay, (72, 394))
-            if dead:
-                DISPLAY.blit(retry_button, (4, 4))
-                deathMessage = font_small.render("RETRY", True, (0, 0, 0))
-                DISPLAY.blit(deathMessage, (24, 8))
-            
-            height = round(-(player.position.y - startingHeight)/DISPLAY.get_height())
-    
-            if jump and not dead:
-                if player.jumps < player.max_jumps:
-                    player.velocity.y = -flapForce
-                    pygame.mixer.Sound.play(flapfx)
-                    player.jumps += 1
-            player.position.x += player.velocity.x*dt
+                # Rewind through the buffer
+                if backtrack_index >= 0:
+                    state = state_buffer[backtrack_index]
+                    # Restore player state
+                    player.position.xy = state['player_position']
+                    player.velocity.xy = state['player_velocity']
+                    player.currentSprite = state['player_sprite']
+                    health = min(state['health'] + 30, 100)  # 回退时增加30血量，不超过100
+                    height = state['height']
+                    beanCount = state['beanCount']
+                    flapForce = state['flapForce']
+                    # Restore bean states
+                    for i, bean in enumerate(beans):
+                        if i < len(state['bean_states']):
+                            bean.position.xy = state['bean_states'][i]['position']
+                    # Move back in time
+                    backtrack_index -= int(rewind_speed * dt)
+                    backtrack_index = max(backtrack_index, 0)
+            else:
+                # Pause rewind when spacebar is not held
+                pass
+        else:
+            # Normal game movement
+            player.position.x += player.velocity.x * speed_multiplier * dt
             if player.position.x + player.currentSprite.get_size()[0] > 640:
                 player.velocity.x = -abs(player.velocity.x)
                 player.currentSprite = player.leftSprite
                 rotOffset = 5
-                player.jumps = 0  # Reset jump count when hitting right edge
             if player.position.x < 0:
                 player.velocity.x = abs(player.velocity.x)
                 player.currentSprite = player.rightSprite
                 rotOffset = -5
-                player.jumps = 0  # Reset jump count when hitting left edge
+            if jump and not dead:
+                player.velocity.y = -flapForce
+                pygame.mixer.Sound.play(flapfx)
+        if not backtracking:
             player.position.y += player.velocity.y*dt
             player.velocity.y = clamp(player.velocity.y + player.acceleration*dt, -99999999999, 50)
 
+        if not backtracking:
             health -= 0.2*dt
-            if health <= 0 and not dead:
-                if "thick_skin" in acquired_talents:
-                    # Remove thick skin talent
-                    acquired_talents.remove("thick_skin")
-                    health = 100  # Heal to full
-                    pygame.mixer.Sound.play(upgradefx)  # Play sound effect
-                else:
-                    dead = True
-                    pygame.mixer.Sound.play(deadfx)
-                
+        if health <= 0 and not dead and not backtracking:
+            dead = True
+            pygame.mixer.Sound.play(deadfx)
+            if backtrack_available > 0:
+                backtracking = True
+                backtrack_index = len(state_buffer) - 1
+            
 
-            for bean in beans:
-                if bean.position.y + camOffset + 90 > DISPLAY.get_height():
-                    bean.position.y -= DISPLAY.get_height()*2
-                    bean.position.x = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width())
-                # Magnet effect: beans attract to player
-                if "magnet" in acquired_talents:
-                    dx = player.position.x - bean.position.x
-                    dy = player.position.y - bean.position.y
-                    distance = math.hypot(dx, dy)
-                    if distance < 200:  # Only attract if within range
-                        bean.position.x += dx * 0.05
-                        bean.position.y += dy * 0.05
-                if (checkCollisions(player.position.x, player.position.y, player.currentSprite.get_width(), player.currentSprite.get_height(), bean.position.x, bean.position.y, bean.sprite.get_width(), bean.sprite.get_height())):
-                    player.jumps = 0
-                    dead = False
-                    pygame.mixer.Sound.play(beanfx)
-                    beanCount += 1
-                    health = 100
-                    bean.position.y -= DISPLAY.get_height() - random.randrange(0, 200)
-                    bean.position.x = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width())
+        for bean in beans:
+            if bean.position.y + camOffset + 90 > DISPLAY.get_height():
+                bean.position.y -= DISPLAY.get_height()*2
+                bean.position.x = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width())
+            if (checkCollisions(player.position.x, player.position.y, player.currentSprite.get_width(), player.currentSprite.get_height(), bean.position.x, bean.position.y, bean.sprite.get_width(), bean.sprite.get_height())):
+                dead = False
+                pygame.mixer.Sound.play(beanfx)
+                beanCount += 1
+                health = 100
+                bean.position.y -= DISPLAY.get_height() - random.randrange(0, 200)
+                bean.position.x = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width())
 
-            # Check if bean count reaches 10
-            if beanCount >= 10:
-                paused = True
-                beanCount = 0
-                pygame.mixer.Sound.play(upgradefx)
-                # Select 3 random unique talents
-                selected_cards = random.sample(talents, 3)
-
-
+        for button in buttons:
+            buttonX,buttonY = 220 + (buttons.index(button)*125), 393
+            if clicked and not dead and checkCollisions(mouseX, mouseY, 3, 3, buttonX, buttonY, button.sprite.get_width(), button.sprite.get_height()):
+                if (beanCount >= button.price):
+                    pygame.mixer.Sound.play(upgradefx)
+                    button.level += 1
+                    beanCount -= button.price
+                    button.price = round(button.price*2.5)
+                    if (buttons.index(button) == 0):
+                        flapForce *= 1.5
+                    if (buttons.index(button) == 1):
+                        player.velocity.x *= 1.5
+                        # 同时更新speed_multiplier以保持显示一致
+                        speed_multiplier *= 1.5
+                    if (buttons.index(button) == 2):
+                        oldBeanMultipler = beanMultiplier
+                        beanMultiplier += 10
+                        for i in range(beanMultiplier):
+                            beans.append(Bean())
+                            beans[-1].position.xy = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width()), player.position.y - DISPLAY.get_height() - random.randrange(0, 200)
         
         if dead and clicked and checkCollisions(mouseX, mouseY, 3, 3, 4, 4, retry_button.get_width(), retry_button.get_height()):
             health = 100
             player.velocity.xy = 3, 0
             player.position.xy = 295, 100
             player.currentSprite = player.rightSprite
-            player.jumps = 0
-            player.max_jumps = 1
-            player.can_double_jump = False
-            player.acceleration = 0.1  # Reset to original value
             beanCount = 0
             height = 0
             flapForce = 3
             beanMultiplier = 5
-            acquired_talents = []  # Clear acquired talents
+            buttons = []
+            for i in range(3): buttons.append(Button())
+            buttons[0].typeIndicatorSprite = pygame.image.load('data/gfx/flap_indicator.png')
+            buttons[0].price = 5   
+            buttons[1].typeIndicatorSprite = pygame.image.load('data/gfx/speed_indicator.png')
+            buttons[1].price = 5 
+            buttons[2].typeIndicatorSprite = pygame.image.load('data/gfx/beanup_indicator.png')
+            buttons[2].price = 30
             beans = []
             for i in range(5): beans.append(Bean())
             for bean in beans:
                 bean.position.xy = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width()), beans.index(bean)*-200 - player.position.y
             pygame.mixer.Sound.play(upgradefx)
-            dead = False         
+            dead = False  
+            # 重置回溯状态
+            backtracking = False
+            backtrack_available = 3
+            state_buffer.reset()
+            speed_multiplier = 1.0
 
         
-        if not paused:
-            bg[0].position = camOffset + round(player.position.y/DISPLAY.get_height())*DISPLAY.get_height()
-            bg[1].position = bg[0].position + DISPLAY.get_height() 
-            bg[2].position = bg[0].position - DISPLAY.get_height()
-        else:
-            # Paused state - card selection UI
-            # Draw semi-transparent background
-            overlay = pygame.Surface((640, 480))
-            overlay.set_alpha(128)
-            overlay.fill((0, 0, 0))
-            DISPLAY.blit(overlay, (0, 0))
-            
-            # Draw 3 cards
-            card_width = 150
-            card_height = 200
-            card_spacing = 20
-            start_x = (640 - (card_width * 3 + card_spacing * 2)) // 2
-            start_y = (480 - card_height) // 2
-            
-            for i, card in enumerate(selected_cards):
-                card_x = start_x + i * (card_width + card_spacing)
-                card_y = start_y
-                
-                # Check if mouse is hovering over card
-                mouse_over = mouseX >= card_x and mouseX <= card_x + card_width and mouseY >= card_y and mouseY <= card_y + card_height
-                
-                # Draw card background
-                pygame.draw.rect(DISPLAY, CARD_HOVER_COLOR if mouse_over else CARD_COLOR, (card_x, card_y, card_width, card_height), border_radius=10)
-                
-                # Draw card text
-                name_text = font_small.render(card["name"], True, CARD_TEXT_COLOR)
-                desc_text = font_20.render(card["description"], True, CARD_TEXT_COLOR)
-                DISPLAY.blit(name_text, (card_x + card_width//2 - name_text.get_width()//2, card_y + 20))
-                DISPLAY.blit(desc_text, (card_x + card_width//2 - desc_text.get_width()//2, card_y + 70))
-                
-                # Handle card selection
-                if clicked and mouse_over:
-                    acquired_talents.append(card["effect"])
-                    paused = False
-                    selected_cards = []
-                    # Apply talent effect here
-                    if card["effect"] == "double_jump":
-                        player.max_jumps = 2
-                        player.can_double_jump = True
-                    elif card["effect"] == "magnet":
-                        # Magnet effect is handled in bean loop
-                        pass
-                    elif card["effect"] == "thick_skin":
-                        # Thick skin effect is handled in death logic
-                        pass
-                    elif card["effect"] == "feather":
-                        # Implement feather logic later
-                        player.acceleration *= 0.5
+        bg[0].position = camOffset + round(player.position.y/DISPLAY.get_height())*DISPLAY.get_height()
+        bg[1].position = bg[0].position + DISPLAY.get_height() 
+        bg[2].position = bg[0].position - DISPLAY.get_height()
+        
+        # 倒带模式下屏幕变灰
+        if backtracking:
+            gray_surface = pygame.Surface(DISPLAY.get_size())
+            gray_surface.set_alpha(128)
+            gray_surface.fill((128, 128, 128))
+            DISPLAY.blit(gray_surface, (0, 0))
         
         pygame.display.update()
         pygame.time.delay(10)
