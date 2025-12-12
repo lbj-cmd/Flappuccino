@@ -7,7 +7,7 @@ from button import Button
 from bean import Bean
 from utils import clamp
 from utils import checkCollisions
-from ring_buffer import RingBuffer
+from utils import CircularBuffer
 
 
 def main():
@@ -20,6 +20,16 @@ def main():
     font = pygame.font.Font('data/fonts/font.otf', 100)
     font_small = pygame.font.Font('data/fonts/font.otf', 32)
     font_20 = pygame.font.Font('data/fonts/font.otf', 20)
+    font_16 = pygame.font.Font('data/fonts/font.otf', 16)
+    # Create circular buffer for game states (300 frames)
+    state_buffer = CircularBuffer(300)
+    # Rewind variables
+    rewinding = False
+    current_rewind_frame = 0
+    max_rewinds = 3
+    remaining_rewinds = max_rewinds
+    speed_multiplier = 1.0
+    original_speed = 3.0
     # get some images
     shop = pygame.image.load('data/gfx/shop.png')
     shop_bg = pygame.image.load('data/gfx/shop_bg.png')
@@ -69,12 +79,6 @@ def main():
     framerate = 60
     last_time = time.time()
     splashScreenTimer = 0
-    # 环形缓冲区相关变量
-    state_buffer = RingBuffer(300)
-    backtracking = False
-    backtrack_available = 3
-    backtrack_index = 0
-    speed_multiplier = 1.0
     #splash screen
     # playing a sound
     pygame.mixer.Sound.play(flapfx)
@@ -151,17 +155,11 @@ def main():
         keys = pygame.key.get_pressed()
         # get events
         for event in pygame.event.get():
-            if event.type==pygame.KEYDOWN and event.key==K_SPACE and not backtracking:
+            if event.type==pygame.KEYDOWN and event.key==K_SPACE:
                 jump = True
-            if event.type == pygame.KEYUP and event.key==K_SPACE and backtracking:
-                backtracking = False
-                backtrack_available -= 1  # Use one backtrack attempt
-                dead = False  # Resume game play
-                # Reduce player speed by 8%
-                speed_multiplier *= 0.92
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 clicked = True
-            if clicked and mouseY < DISPLAY.get_height() - 90 and not backtracking:
+            if clicked and mouseY < DISPLAY.get_height() - 90 and not dead and not rewinding:
                 jump = True
             if event.type==QUIT:
                 pygame.quit()
@@ -195,94 +193,109 @@ def main():
             DISPLAY.blit(button.typeIndicatorSprite, (202 + (buttons.index(button)*125), 377))
         beanCountDisplay = font_small.render(str(beanCount).zfill(7), True, (0,0,0))
         DISPLAY.blit(beanCountDisplay, (72, 394))
-        # 显示剩余回溯次数
-        backtrackDisplay = font_20.render(f"Backtrack: {backtrack_available}/3", True, (0,0,0))
-        DISPLAY.blit(backtrackDisplay, (4, 4))
-        # 显示当前速度比例
-        speedDisplay = font_20.render(f"Speed: {round(speed_multiplier*100)}%", True, (0,0,0))
-        DISPLAY.blit(speedDisplay, (4, 24))
-        if dead and backtrack_available == 0:
+        
+        # Display remaining rewinds
+        rewindsDisplay = font_16.render(f"Rewinds: {remaining_rewinds}/{max_rewinds}", True, (255, 255, 255))
+        DISPLAY.blit(rewindsDisplay, (10, 10))
+        
+        # Display current speed
+        speedPercentage = int(original_speed / 3.0 * speed_multiplier * 100)
+        speedDisplay = font_16.render(f"Speed: {speedPercentage}%", True, (255, 255, 255))
+        DISPLAY.blit(speedDisplay, (10, 30))
+        # Rewind mode
+        if dead and remaining_rewinds > 0:
+            # Enter rewind mode when dead
+            if not rewinding:
+                rewinding = True
+                current_rewind_frame = len(state_buffer) - 1
+            
+            # Only rewind when spacebar is held down
+            if keys[pygame.K_SPACE]:
+                # Determine rewind speed based on remaining rewinds
+                rewind_speed = 1
+                if remaining_rewinds == 3:
+                    rewind_speed = 10
+                elif remaining_rewinds == 2:
+                    rewind_speed = 5
+                elif remaining_rewinds == 1:
+                    rewind_speed = 3
+            
+                # Decrement rewind frame
+                current_rewind_frame -= rewind_speed
+            
+                # Clamp rewind frame
+                current_rewind_frame = clamp(current_rewind_frame, 0, len(state_buffer) - 1)
+            
+                # Load state
+                state = state_buffer.get(current_rewind_frame)
+                if state:
+                    player.position = state['player_position']
+                    player.velocity = state['player_velocity']
+                    player.currentSprite = state['player_current_sprite']
+                    rotOffset = state['player_rot_offset']
+                    health = state['health']
+                    beanCount = state['bean_count']
+                    
+                    # Update beans
+                    for i, bean in enumerate(beans):
+                        if i < len(state['beans']):
+                            bean.position = state['beans'][i]['position']
+            
+            # Exit rewind mode when spacebar is released or rewind completes
+            if not keys[pygame.K_SPACE] or current_rewind_frame == 0:
+                rewinding = False
+                dead = False
+                remaining_rewinds -= 1
+                # Reduce speed by 8% each rewind
+                speed_multiplier *= 0.92
+            
+            # Gray out screen during rewind
+            overlay = pygame.Surface((640, 480))
+            overlay.fill((0, 0, 0))
+            overlay.set_alpha(128)
+            DISPLAY.blit(overlay, (0, 0))
+        elif dead:
             DISPLAY.blit(retry_button, (4, 4))
             deathMessage = font_small.render("RETRY", True, (0, 0, 0))
             DISPLAY.blit(deathMessage, (24, 8))
         
         height = round(-(player.position.y - startingHeight)/DISPLAY.get_height())
  
-        # 存储游戏状态到环形缓冲区
-        if not dead and not backtracking:
+        # Save game state before updating
+        if not dead and not rewinding:
             state = {
-                'player_position': player.position.xy,
-                'player_velocity': player.velocity.xy,
-                'player_sprite': player.currentSprite,
+                'player_position': Vector2(player.position.x, player.position.y),
+                'player_velocity': Vector2(player.velocity.x, player.velocity.y),
+                'player_current_sprite': player.currentSprite,
+                'player_rot_offset': rotOffset,
                 'health': health,
-                'height': height,
-                'beanCount': beanCount,
-                'flapForce': flapForce,
-                'bean_states': [{'position': bean.position.xy} for bean in beans]
+                'bean_count': beanCount,
+                'beans': [{'position': Vector2(bean.position.x, bean.position.y)} for bean in beans]
             }
-            state_buffer.append(state)
-        # Handle backtracking
-        if backtracking:
-            # Determine rewind speed based on backtrack attempts used
-            if backtrack_available == 3:  # 1st backtrack
-                base_rewind_speed = 3  # 3x speed
-            elif backtrack_available == 2:  # 2nd backtrack
-                base_rewind_speed = 2  # 2x speed
-            else:  # 3rd backtrack
-                base_rewind_speed = 1.5  # 1.5x speed
-            
-            # Only rewind when spacebar is held
-            if keys[pygame.K_SPACE]:
-                # Adjust speed based on spacebar press
-                rewind_speed = base_rewind_speed * 3  # 3x faster when holding space
-                
-                # Rewind through the buffer
-                if backtrack_index >= 0:
-                    state = state_buffer[backtrack_index]
-                    # Restore player state
-                    player.position.xy = state['player_position']
-                    player.velocity.xy = state['player_velocity']
-                    player.currentSprite = state['player_sprite']
-                    health = min(state['health'] + 30, 100)  # 回退时增加30血量，不超过100
-                    height = state['height']
-                    beanCount = state['beanCount']
-                    flapForce = state['flapForce']
-                    # Restore bean states
-                    for i, bean in enumerate(beans):
-                        if i < len(state['bean_states']):
-                            bean.position.xy = state['bean_states'][i]['position']
-                    # Move back in time
-                    backtrack_index -= int(rewind_speed * dt)
-                    backtrack_index = max(backtrack_index, 0)
-            else:
-                # Pause rewind when spacebar is not held
-                pass
-        else:
-            # Normal game movement
-            player.position.x += player.velocity.x * speed_multiplier * dt
-            if player.position.x + player.currentSprite.get_size()[0] > 640:
-                player.velocity.x = -abs(player.velocity.x)
-                player.currentSprite = player.leftSprite
-                rotOffset = 5
-            if player.position.x < 0:
-                player.velocity.x = abs(player.velocity.x)
-                player.currentSprite = player.rightSprite
-                rotOffset = -5
-            if jump and not dead:
-                player.velocity.y = -flapForce
-                pygame.mixer.Sound.play(flapfx)
-        if not backtracking:
-            player.position.y += player.velocity.y*dt
-            player.velocity.y = clamp(player.velocity.y + player.acceleration*dt, -99999999999, 50)
+            state_buffer.add(state)
+        
+        if not rewinding:
+            player.position.x += player.velocity.x * dt * speed_multiplier
+        
+        if player.position.x + player.currentSprite.get_size()[0] > 640:
+            player.velocity.x = -abs(player.velocity.x) * speed_multiplier
+            player.currentSprite = player.leftSprite
+            rotOffset = 5
+        if player.position.x < 0:
+            player.velocity.x = abs(player.velocity.x) * speed_multiplier
+            player.currentSprite = player.rightSprite
+            rotOffset = -5
+        if jump and not dead:
+            player.velocity.y = -flapForce
+            pygame.mixer.Sound.play(flapfx)
+        player.position.y += player.velocity.y*dt
+        player.velocity.y = clamp(player.velocity.y + player.acceleration*dt, -99999999999, 50)
 
-        if not backtracking:
+        if not rewinding:
             health -= 0.2*dt
-        if health <= 0 and not dead and not backtracking:
+        if health <= 0 and not dead:
             dead = True
             pygame.mixer.Sound.play(deadfx)
-            if backtrack_available > 0:
-                backtracking = True
-                backtrack_index = len(state_buffer) - 1
             
 
         for bean in beans:
@@ -308,9 +321,11 @@ def main():
                     if (buttons.index(button) == 0):
                         flapForce *= 1.5
                     if (buttons.index(button) == 1):
-                        player.velocity.x *= 1.5
-                        # 同时更新speed_multiplier以保持显示一致
-                        speed_multiplier *= 1.5
+                        # Calculate new speed based on original speed and speed multiplier
+                        original_speed *= 1.5
+                        player.velocity.x = abs(player.velocity.x) * (original_speed / 3.0) * speed_multiplier
+                        if player.currentSprite == player.leftSprite:
+                            player.velocity.x = -player.velocity.x
                     if (buttons.index(button) == 2):
                         oldBeanMultipler = beanMultiplier
                         beanMultiplier += 10
@@ -340,24 +355,16 @@ def main():
             for bean in beans:
                 bean.position.xy = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width()), beans.index(bean)*-200 - player.position.y
             pygame.mixer.Sound.play(upgradefx)
-            dead = False  
-            # 重置回溯状态
-            backtracking = False
-            backtrack_available = 3
-            state_buffer.reset()
+            dead = False 
+            rewinding = False
+            remaining_rewinds = max_rewinds
             speed_multiplier = 1.0
+            state_buffer.clear()
 
         
         bg[0].position = camOffset + round(player.position.y/DISPLAY.get_height())*DISPLAY.get_height()
         bg[1].position = bg[0].position + DISPLAY.get_height() 
         bg[2].position = bg[0].position - DISPLAY.get_height()
-        
-        # 倒带模式下屏幕变灰
-        if backtracking:
-            gray_surface = pygame.Surface(DISPLAY.get_size())
-            gray_surface.set_alpha(128)
-            gray_surface.fill((128, 128, 128))
-            DISPLAY.blit(gray_surface, (0, 0))
         
         pygame.display.update()
         pygame.time.delay(10)
