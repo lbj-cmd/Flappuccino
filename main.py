@@ -1,12 +1,18 @@
 import pygame, sys, time, random, colorsys, math
 from pygame.math import Vector2
 from pygame.locals import *
-from .player import Player
-from .background import Background
-from .button import Button
-from .bean import Bean
-from .utils import clamp
-from .utils import checkCollisions
+from player import Player
+from background import Background
+from button import Button
+from bean import Bean
+from utils import clamp
+from utils import checkCollisions
+from event_bus import event_bus
+from achievements import achievement_system
+from notification_manager import notification_manager
+
+# Initialize achievement system
+from achievements import achievement_system
 
 
 def main():
@@ -64,6 +70,10 @@ def main():
     flapForce = 3
     beanMultiplier = 5
     dead = False
+    survival_time = 0
+    last_survival_time = time.time()
+    flap_count = 0
+    consecutive_flap_count = 0
     # we need the framerate and then the time
     framerate = 60
     last_time = time.time()
@@ -136,6 +146,13 @@ def main():
         dt = time.time() - last_time
         dt *= 60
         last_time = time.time()
+        
+        # Update survival time
+        if not dead:
+            current_time = time.time()
+            survival_time += current_time - last_survival_time
+            last_survival_time = current_time
+            event_bus.publish('game_event', survival_time=survival_time)
         # again, get the position
         mouseX,mouseY = pygame.mouse.get_pos()
 
@@ -173,6 +190,10 @@ def main():
         pygame.draw.rect(DISPLAY,(81,48,20),(21,437,150*(health/100),25))
         DISPLAY.blit(shop, (0, 0))
         
+        # Update and draw notifications
+        notification_manager.update()
+        notification_manager.draw(DISPLAY)
+        
         for button in buttons:
             DISPLAY.blit(button.sprite, (220 + (buttons.index(button)*125), 393))
             priceDisplay = font_small.render(str(button.price), True, (0,0,0))
@@ -188,6 +209,7 @@ def main():
             DISPLAY.blit(deathMessage, (24, 8))
         
         height = round(-(player.position.y - startingHeight)/DISPLAY.get_height())
+        event_bus.publish('game_event', height=height, speed=abs(player.velocity.x))
  
         player.position.x += player.velocity.x*dt
         if player.position.x + player.currentSprite.get_size()[0] > 640:
@@ -201,6 +223,10 @@ def main():
         if jump and not dead:
             player.velocity.y = -flapForce
             pygame.mixer.Sound.play(flapfx)
+            flap_count += 1
+            consecutive_flap_count += 1
+            event_bus.publish('game_event', flaps=flap_count)
+            event_bus.publish('game_event', consecutive_flaps=consecutive_flap_count)
         player.position.y += player.velocity.y*dt
         player.velocity.y = clamp(player.velocity.y + player.acceleration*dt, -99999999999, 50)
 
@@ -208,16 +234,21 @@ def main():
         if health <= 0 and not dead:
             dead = True
             pygame.mixer.Sound.play(deadfx)
+            event_bus.publish('game_event', game_over=True)
+            consecutive_flap_count = 0
+            event_bus.publish('game_event', consecutive_flaps=consecutive_flap_count)
             
 
         for bean in beans:
             if bean.position.y + camOffset + 90 > DISPLAY.get_height():
                 bean.position.y -= DISPLAY.get_height()*2
                 bean.position.x = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width())
-            if (checkCollisions(player.position.x, player.position.y, player.currentSprite.get_width(), player.currentSprite.get_height(), bean.position.x, bean.position.y, bean.sprite.get_width(), bean.sprite.get_height())):
+            if (checkCollisions(player.position.x, player.position.y, player.currentSprite.get_width(), player.currentSprite.get_height(), bean.position.x, bean.position.y, bean.sprite.get_width(), bean.sprite.get_height())) and not bean.collected:
                 dead = False
                 pygame.mixer.Sound.play(beanfx)
-                beanCount += 1
+                bean.collected = True
+                beanCount += beanMultiplier
+                event_bus.publish('game_event', beans_collected=beanCount)
                 health = 100
                 bean.position.y -= DISPLAY.get_height() - random.randrange(0, 200)
                 bean.position.x = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width())
@@ -250,6 +281,10 @@ def main():
             height = 0
             flapForce = 3
             beanMultiplier = 5
+            flap_count = 0
+            consecutive_flap_count = 0
+            survival_time = 0
+            last_survival_time = time.time()
             buttons = []
             for i in range(3): buttons.append(Button())
             buttons[0].typeIndicatorSprite = pygame.image.load('data/gfx/flap_indicator.png')
