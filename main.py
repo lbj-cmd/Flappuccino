@@ -7,7 +7,12 @@ from button import Button
 from bean import Bean
 from utils import clamp
 from utils import checkCollisions
-from utils import CircularBuffer
+from event_bus import event_bus
+from achievements import achievement_system
+from notification_manager import notification_manager
+
+# Initialize achievement system
+from achievements import achievement_system
 
 
 def main():
@@ -20,16 +25,6 @@ def main():
     font = pygame.font.Font('data/fonts/font.otf', 100)
     font_small = pygame.font.Font('data/fonts/font.otf', 32)
     font_20 = pygame.font.Font('data/fonts/font.otf', 20)
-    font_16 = pygame.font.Font('data/fonts/font.otf', 16)
-    # Create circular buffer for game states (300 frames)
-    state_buffer = CircularBuffer(300)
-    # Rewind variables
-    rewinding = False
-    current_rewind_frame = 0
-    max_rewinds = 3
-    remaining_rewinds = max_rewinds
-    speed_multiplier = 1.0
-    original_speed = 3.0
     # get some images
     shop = pygame.image.load('data/gfx/shop.png')
     shop_bg = pygame.image.load('data/gfx/shop_bg.png')
@@ -75,6 +70,10 @@ def main():
     flapForce = 3
     beanMultiplier = 5
     dead = False
+    survival_time = 0
+    last_survival_time = time.time()
+    flap_count = 0
+    consecutive_flap_count = 0
     # we need the framerate and then the time
     framerate = 60
     last_time = time.time()
@@ -147,6 +146,13 @@ def main():
         dt = time.time() - last_time
         dt *= 60
         last_time = time.time()
+        
+        # Update survival time
+        if not dead:
+            current_time = time.time()
+            survival_time += current_time - last_survival_time
+            last_survival_time = current_time
+            event_bus.publish('game_event', survival_time=survival_time)
         # again, get the position
         mouseX,mouseY = pygame.mouse.get_pos()
 
@@ -159,7 +165,7 @@ def main():
                 jump = True
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 clicked = True
-            if clicked and mouseY < DISPLAY.get_height() - 90 and not dead and not rewinding:
+            if clicked and mouseY < DISPLAY.get_height() - 90:
                 jump = True
             if event.type==QUIT:
                 pygame.quit()
@@ -184,6 +190,10 @@ def main():
         pygame.draw.rect(DISPLAY,(81,48,20),(21,437,150*(health/100),25))
         DISPLAY.blit(shop, (0, 0))
         
+        # Update and draw notifications
+        notification_manager.update()
+        notification_manager.draw(DISPLAY)
+        
         for button in buttons:
             DISPLAY.blit(button.sprite, (220 + (buttons.index(button)*125), 393))
             priceDisplay = font_small.render(str(button.price), True, (0,0,0))
@@ -193,119 +203,52 @@ def main():
             DISPLAY.blit(button.typeIndicatorSprite, (202 + (buttons.index(button)*125), 377))
         beanCountDisplay = font_small.render(str(beanCount).zfill(7), True, (0,0,0))
         DISPLAY.blit(beanCountDisplay, (72, 394))
-        
-        # Display remaining rewinds
-        rewindsDisplay = font_16.render(f"Rewinds: {remaining_rewinds}/{max_rewinds}", True, (255, 255, 255))
-        DISPLAY.blit(rewindsDisplay, (10, 10))
-        
-        # Display current speed
-        speedPercentage = int(original_speed / 3.0 * speed_multiplier * 100)
-        speedDisplay = font_16.render(f"Speed: {speedPercentage}%", True, (255, 255, 255))
-        DISPLAY.blit(speedDisplay, (10, 30))
-        # Rewind mode
-        if dead and remaining_rewinds > 0:
-            # Enter rewind mode when dead
-            if not rewinding:
-                rewinding = True
-                current_rewind_frame = len(state_buffer) - 1
-            
-            # Only rewind when spacebar is held down
-            if keys[pygame.K_SPACE]:
-                # Determine rewind speed based on remaining rewinds
-                rewind_speed = 1
-                if remaining_rewinds == 3:
-                    rewind_speed = 10
-                elif remaining_rewinds == 2:
-                    rewind_speed = 5
-                elif remaining_rewinds == 1:
-                    rewind_speed = 3
-            
-                # Decrement rewind frame
-                current_rewind_frame -= rewind_speed
-            
-                # Clamp rewind frame
-                current_rewind_frame = clamp(current_rewind_frame, 0, len(state_buffer) - 1)
-            
-                # Load state
-                state = state_buffer.get(current_rewind_frame)
-                if state:
-                    player.position = state['player_position']
-                    player.velocity = state['player_velocity']
-                    player.currentSprite = state['player_current_sprite']
-                    rotOffset = state['player_rot_offset']
-                    health = state['health']
-                    beanCount = state['bean_count']
-                    
-                    # Update beans
-                    for i, bean in enumerate(beans):
-                        if i < len(state['beans']):
-                            bean.position = state['beans'][i]['position']
-            
-            # Exit rewind mode when spacebar is released or rewind completes
-            if not keys[pygame.K_SPACE] or current_rewind_frame == 0:
-                rewinding = False
-                dead = False
-                remaining_rewinds -= 1
-                # Reduce speed by 8% each rewind
-                speed_multiplier *= 0.92
-            
-            # Gray out screen during rewind
-            overlay = pygame.Surface((640, 480))
-            overlay.fill((0, 0, 0))
-            overlay.set_alpha(128)
-            DISPLAY.blit(overlay, (0, 0))
-        elif dead:
+        if dead:
             DISPLAY.blit(retry_button, (4, 4))
             deathMessage = font_small.render("RETRY", True, (0, 0, 0))
             DISPLAY.blit(deathMessage, (24, 8))
         
         height = round(-(player.position.y - startingHeight)/DISPLAY.get_height())
+        event_bus.publish('game_event', height=height, speed=abs(player.velocity.x))
  
-        # Save game state before updating
-        if not dead and not rewinding:
-            state = {
-                'player_position': Vector2(player.position.x, player.position.y),
-                'player_velocity': Vector2(player.velocity.x, player.velocity.y),
-                'player_current_sprite': player.currentSprite,
-                'player_rot_offset': rotOffset,
-                'health': health,
-                'bean_count': beanCount,
-                'beans': [{'position': Vector2(bean.position.x, bean.position.y)} for bean in beans]
-            }
-            state_buffer.add(state)
-        
-        if not rewinding:
-            player.position.x += player.velocity.x * dt * speed_multiplier
-        
+        player.position.x += player.velocity.x*dt
         if player.position.x + player.currentSprite.get_size()[0] > 640:
-            player.velocity.x = -abs(player.velocity.x) * speed_multiplier
+            player.velocity.x = -abs(player.velocity.x)
             player.currentSprite = player.leftSprite
             rotOffset = 5
         if player.position.x < 0:
-            player.velocity.x = abs(player.velocity.x) * speed_multiplier
+            player.velocity.x = abs(player.velocity.x)
             player.currentSprite = player.rightSprite
             rotOffset = -5
         if jump and not dead:
             player.velocity.y = -flapForce
             pygame.mixer.Sound.play(flapfx)
+            flap_count += 1
+            consecutive_flap_count += 1
+            event_bus.publish('game_event', flaps=flap_count)
+            event_bus.publish('game_event', consecutive_flaps=consecutive_flap_count)
         player.position.y += player.velocity.y*dt
         player.velocity.y = clamp(player.velocity.y + player.acceleration*dt, -99999999999, 50)
 
-        if not rewinding:
-            health -= 0.2*dt
+        health -= 0.2*dt
         if health <= 0 and not dead:
             dead = True
             pygame.mixer.Sound.play(deadfx)
+            event_bus.publish('game_event', game_over=True)
+            consecutive_flap_count = 0
+            event_bus.publish('game_event', consecutive_flaps=consecutive_flap_count)
             
 
         for bean in beans:
             if bean.position.y + camOffset + 90 > DISPLAY.get_height():
                 bean.position.y -= DISPLAY.get_height()*2
                 bean.position.x = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width())
-            if (checkCollisions(player.position.x, player.position.y, player.currentSprite.get_width(), player.currentSprite.get_height(), bean.position.x, bean.position.y, bean.sprite.get_width(), bean.sprite.get_height())):
+            if (checkCollisions(player.position.x, player.position.y, player.currentSprite.get_width(), player.currentSprite.get_height(), bean.position.x, bean.position.y, bean.sprite.get_width(), bean.sprite.get_height())) and not bean.collected:
                 dead = False
                 pygame.mixer.Sound.play(beanfx)
-                beanCount += 1
+                bean.collected = True
+                beanCount += beanMultiplier
+                event_bus.publish('game_event', beans_collected=beanCount)
                 health = 100
                 bean.position.y -= DISPLAY.get_height() - random.randrange(0, 200)
                 bean.position.x = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width())
@@ -321,11 +264,7 @@ def main():
                     if (buttons.index(button) == 0):
                         flapForce *= 1.5
                     if (buttons.index(button) == 1):
-                        # Calculate new speed based on original speed and speed multiplier
-                        original_speed *= 1.5
-                        player.velocity.x = abs(player.velocity.x) * (original_speed / 3.0) * speed_multiplier
-                        if player.currentSprite == player.leftSprite:
-                            player.velocity.x = -player.velocity.x
+                        player.velocity.x *= 1.5
                     if (buttons.index(button) == 2):
                         oldBeanMultipler = beanMultiplier
                         beanMultiplier += 10
@@ -342,6 +281,10 @@ def main():
             height = 0
             flapForce = 3
             beanMultiplier = 5
+            flap_count = 0
+            consecutive_flap_count = 0
+            survival_time = 0
+            last_survival_time = time.time()
             buttons = []
             for i in range(3): buttons.append(Button())
             buttons[0].typeIndicatorSprite = pygame.image.load('data/gfx/flap_indicator.png')
@@ -355,11 +298,7 @@ def main():
             for bean in beans:
                 bean.position.xy = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width()), beans.index(bean)*-200 - player.position.y
             pygame.mixer.Sound.play(upgradefx)
-            dead = False 
-            rewinding = False
-            remaining_rewinds = max_rewinds
-            speed_multiplier = 1.0
-            state_buffer.clear()
+            dead = False         
 
         
         bg[0].position = camOffset + round(player.position.y/DISPLAY.get_height())*DISPLAY.get_height()
