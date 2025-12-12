@@ -1,25 +1,16 @@
 class EventBus:
-    _instance = None
-    _listeners = {}
+    def __init__(self):
+        self.listeners = {}
+    
+    def subscribe(self, event_type, callback):
+        if event_type not in self.listeners:
+            self.listeners[event_type] = []
+        self.listeners[event_type].append(callback)
+    
+    def publish(self, event_type, data=None):
+        if event_type in self.listeners:
+            for callback in self.listeners[event_type]:
+                callback(data)
 
-    def __new__(cls):
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-        return cls._instance
-
-    def subscribe(self, event_name, callback):
-        if event_name not in self._listeners:
-            self._listeners[event_name] = []
-        self._listeners[event_name].append(callback)
-
-    def unsubscribe(self, event_name, callback):
-        if event_name in self._listeners:
-            self._listeners[event_name].remove(callback)
-
-    def publish(self, event_name, **kwargs):
-        if event_name in self._listeners:
-            for callback in self._listeners[event_name]:
-                callback(**kwargs)
-
-# Global event bus instance
+# 创建全局事件总线实例
 event_bus = EventBus()

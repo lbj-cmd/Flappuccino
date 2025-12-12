@@ -8,11 +8,8 @@ from bean import Bean
 from utils import clamp
 from utils import checkCollisions
 from event_bus import event_bus
-from achievements import achievement_system
-from notification_manager import notification_manager
-
-# Initialize achievement system
-from achievements import achievement_system
+from achievement_manager import achievement_manager
+from notification_manager import init_notification_manager, notification_manager
 
 
 def main():
@@ -21,10 +18,16 @@ def main():
     DISPLAY=pygame.display.set_mode((640,480),0,32)
     pygame.display.set_caption('Flappuccino')
     pygame.display.set_icon(Bean().sprite)
+    
+    # 初始化通知管理器
+    init_notification_manager(DISPLAY)
     # get fonts
     font = pygame.font.Font('data/fonts/font.otf', 100)
     font_small = pygame.font.Font('data/fonts/font.otf', 32)
     font_20 = pygame.font.Font('data/fonts/font.otf', 20)
+    # 成就界面变量
+    show_achievements = False
+    achievement_button = pygame.Rect(540, 4, 96, 32)
     # get some images
     shop = pygame.image.load('data/gfx/shop.png')
     shop_bg = pygame.image.load('data/gfx/shop_bg.png')
@@ -70,10 +73,13 @@ def main():
     flapForce = 3
     beanMultiplier = 5
     dead = False
-    survival_time = 0
-    last_survival_time = time.time()
-    flap_count = 0
-    consecutive_flap_count = 0
+    
+    # 成就相关变量
+    jump_count = 0
+    game_start_time = None
+    game_time = 0
+    score = 0
+    beans_collected = 0
     # we need the framerate and then the time
     framerate = 60
     last_time = time.time()
@@ -104,6 +110,9 @@ def main():
         # wait for 10 seconds
         pygame.time.delay(10)
     
+    # 初始化游戏开始时间
+    game_start_time = time.time()
+
     titleScreen = True
     # title screen
     pygame.mixer.Sound.play(flapfx)
@@ -129,6 +138,7 @@ def main():
             clicked = False
             pygame.mixer.Sound.play(upgradefx)
             titleScreen = False
+            game_start_time = time.time()
 
         DISPLAY.fill(WHITE)
         DISPLAY.blit(title_bg, (0,0)) 
@@ -147,12 +157,10 @@ def main():
         dt *= 60
         last_time = time.time()
         
-        # Update survival time
-        if not dead:
-            current_time = time.time()
-            survival_time += current_time - last_survival_time
-            last_survival_time = current_time
-            event_bus.publish('game_event', survival_time=survival_time)
+        # 更新游戏时间
+        if game_start_time and not dead:
+            game_time = time.time() - game_start_time
+            event_bus.publish('time_update', {'time': game_time, 'beans': beans_collected})
         # again, get the position
         mouseX,mouseY = pygame.mouse.get_pos()
 
@@ -167,6 +175,9 @@ def main():
                 clicked = True
             if clicked and mouseY < DISPLAY.get_height() - 90:
                 jump = True
+            # 成就按钮点击事件
+            if clicked and checkCollisions(mouseX, mouseY, 3, 3, achievement_button.x, achievement_button.y, achievement_button.width, achievement_button.height):
+                show_achievements = not show_achievements
             if event.type==QUIT:
                 pygame.quit()
                 sys.exit()
@@ -190,10 +201,6 @@ def main():
         pygame.draw.rect(DISPLAY,(81,48,20),(21,437,150*(health/100),25))
         DISPLAY.blit(shop, (0, 0))
         
-        # Update and draw notifications
-        notification_manager.update()
-        notification_manager.draw(DISPLAY)
-        
         for button in buttons:
             DISPLAY.blit(button.sprite, (220 + (buttons.index(button)*125), 393))
             priceDisplay = font_small.render(str(button.price), True, (0,0,0))
@@ -208,8 +215,37 @@ def main():
             deathMessage = font_small.render("RETRY", True, (0, 0, 0))
             DISPLAY.blit(deathMessage, (24, 8))
         
+        # 绘制成就按钮
+        achievement_button_surface = pygame.Surface((achievement_button.width, achievement_button.height), pygame.SRCALPHA)
+        achievement_button_surface.fill((50, 50, 50, 200))
+        DISPLAY.blit(achievement_button_surface, achievement_button)
+        achievement_button_text = font_20.render("成就", True, (255, 215, 0))
+        DISPLAY.blit(achievement_button_text, (achievement_button.x + 20, achievement_button.y + 5))
+        pygame.draw.rect(DISPLAY, (255, 215, 0), achievement_button, 2)
+        
+        # 绘制成就界面
+        if show_achievements:
+            achievement_window = pygame.Surface((500, 400), pygame.SRCALPHA)
+            achievement_window.fill((50, 50, 50, 230))
+            DISPLAY.blit(achievement_window, (70, 40))
+            
+            # 成就标题
+            achievement_title = font_small.render("已完成的成就", True, (255, 215, 0))
+            DISPLAY.blit(achievement_title, (70 + 250 - achievement_title.get_width()//2, 40 + 20))
+            
+            # 成就列表
+            y_offset = 80
+            for achievement in achievement_manager.achievements:
+                if achievement.completed:
+                    achievement_name = font_20.render(f"{achievement.name}", True, (255, 255, 255))
+                    achievement_desc = font_20.render(f"{achievement.description}", True, (180, 180, 180))
+                    DISPLAY.blit(achievement_name, (100, y_offset))
+                    DISPLAY.blit(achievement_desc, (100, y_offset + 25))
+                    y_offset += 60
+                    if y_offset >= 380:
+                        break
+        
         height = round(-(player.position.y - startingHeight)/DISPLAY.get_height())
-        event_bus.publish('game_event', height=height, speed=abs(player.velocity.x))
  
         player.position.x += player.velocity.x*dt
         if player.position.x + player.currentSprite.get_size()[0] > 640:
@@ -223,10 +259,8 @@ def main():
         if jump and not dead:
             player.velocity.y = -flapForce
             pygame.mixer.Sound.play(flapfx)
-            flap_count += 1
-            consecutive_flap_count += 1
-            event_bus.publish('game_event', flaps=flap_count)
-            event_bus.publish('game_event', consecutive_flaps=consecutive_flap_count)
+            jump_count += 1
+            event_bus.publish('player_jump', jump_count)
         player.position.y += player.velocity.y*dt
         player.velocity.y = clamp(player.velocity.y + player.acceleration*dt, -99999999999, 50)
 
@@ -234,24 +268,31 @@ def main():
         if health <= 0 and not dead:
             dead = True
             pygame.mixer.Sound.play(deadfx)
-            event_bus.publish('game_event', game_over=True)
-            consecutive_flap_count = 0
-            event_bus.publish('game_event', consecutive_flaps=consecutive_flap_count)
+            
+        # 更新游戏时间
+        if game_start_time and not dead:
+            game_time = time.time() - game_start_time
+            event_bus.publish('time_update', {'time': game_time, 'beans': beans_collected})
             
 
         for bean in beans:
             if bean.position.y + camOffset + 90 > DISPLAY.get_height():
                 bean.position.y -= DISPLAY.get_height()*2
                 bean.position.x = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width())
-            if (checkCollisions(player.position.x, player.position.y, player.currentSprite.get_width(), player.currentSprite.get_height(), bean.position.x, bean.position.y, bean.sprite.get_width(), bean.sprite.get_height())) and not bean.collected:
+            if (checkCollisions(player.position.x, player.position.y, player.currentSprite.get_width(), player.currentSprite.get_height(), bean.position.x, bean.position.y, bean.sprite.get_width(), bean.sprite.get_height())):
                 dead = False
                 pygame.mixer.Sound.play(beanfx)
-                bean.collected = True
-                beanCount += beanMultiplier
-                event_bus.publish('game_event', beans_collected=beanCount)
+                beanCount += 1
+                score += 10  # 每个豆子加10分
+                beans_collected += 1  # 记录收集的豆子总数
                 health = 100
                 bean.position.y -= DISPLAY.get_height() - random.randrange(0, 200)
                 bean.position.x = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width())
+                
+                # 发布豆子收集事件
+                event_bus.publish('bean_collected', {'count': beanCount})
+                # 发布分数更新事件
+                event_bus.publish('score_update', {'score': score})
 
         for button in buttons:
             buttonX,buttonY = 220 + (buttons.index(button)*125), 393
@@ -261,16 +302,29 @@ def main():
                     button.level += 1
                     beanCount -= button.price
                     button.price = round(button.price*2.5)
-                    if (buttons.index(button) == 0):
+                    
+                    # 确定升级类型
+                    upgrade_type = None
+                    if buttons.index(button) == 0:
+                        upgrade_type = 'flap'
                         flapForce *= 1.5
-                    if (buttons.index(button) == 1):
+                    elif buttons.index(button) == 1:
+                        upgrade_type = 'speed'
                         player.velocity.x *= 1.5
-                    if (buttons.index(button) == 2):
+                    elif buttons.index(button) == 2:
+                        upgrade_type = 'bean'
                         oldBeanMultipler = beanMultiplier
                         beanMultiplier += 10
                         for i in range(beanMultiplier):
                             beans.append(Bean())
                             beans[-1].position.xy = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width()), player.position.y - DISPLAY.get_height() - random.randrange(0, 200)
+                    
+                    # 发布升级购买事件
+                    if upgrade_type:
+                        event_bus.publish('upgrade_purchased', {'type': upgrade_type, 'level': button.level})
+        
+        # 成就按钮点击事件
+
         
         if dead and clicked and checkCollisions(mouseX, mouseY, 3, 3, 4, 4, retry_button.get_width(), retry_button.get_height()):
             health = 100
@@ -281,10 +335,6 @@ def main():
             height = 0
             flapForce = 3
             beanMultiplier = 5
-            flap_count = 0
-            consecutive_flap_count = 0
-            survival_time = 0
-            last_survival_time = time.time()
             buttons = []
             for i in range(3): buttons.append(Button())
             buttons[0].typeIndicatorSprite = pygame.image.load('data/gfx/flap_indicator.png')
@@ -299,11 +349,23 @@ def main():
                 bean.position.xy = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width()), beans.index(bean)*-200 - player.position.y
             pygame.mixer.Sound.play(upgradefx)
             dead = False         
+            
+            # 重置成就相关变量
+            jump_count = 0
+            game_start_time = time.time()
+            game_time = 0
+            score = 0
+            beans_collected = 0
 
         
         bg[0].position = camOffset + round(player.position.y/DISPLAY.get_height())*DISPLAY.get_height()
         bg[1].position = bg[0].position + DISPLAY.get_height() 
         bg[2].position = bg[0].position - DISPLAY.get_height()
+        
+        # 更新和绘制通知
+        if notification_manager:
+            notification_manager.update()
+            notification_manager.draw()
         
         pygame.display.update()
         pygame.time.delay(10)
