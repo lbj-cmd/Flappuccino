@@ -1,62 +1,27 @@
-# Flappuccino - 功能增强版
+# Flappuccino
 
-## 游戏简介
+Flappuccino is a game created in 48 hours for the [PyGame Community New Years Jam](https://itch.io/jam/pygame-community-jam) using Python with [Pygame](https://www.pygame.org). 
+## Screenshots
+![](https://img.itch.zone/aW1hZ2UvODg3MDQ0LzUwMDQzOTkuZ2lm/original/vd0wHu.gif) 
 
-Flappuccino是一款基于Pygame的2D飞行游戏，玩家通过控制角色飞行并收集豆子来获得分数。本版本在原游戏基础上增加了回溯功能，允许玩家在死亡后倒放历史并恢复游戏。
+## Background
+Information on how to play is available on the game's [itch.io page](https://polymars.itch.io/flappuccino).
 
-## 新增功能
+## Usage
+### Releases
+A Windows build of the game is available [here](https://polymars.itch.io/flappuccino).
+### Running from source
+Grab the latest release of Python from [here](https://www.python.org/downloads/) **and** install Pygame by executing ``pip install pygame``.
 
-### 1. 300帧环形缓冲区
-- 游戏会记录最近300帧的游戏状态
-- 每帧保存：玩家位置、速度、状态和所有豆子的位置
+**Note:** If the ``pip install pygame`` did not work for you, then try this:
+1. Windows:
+``python -m pip install pygame``
+2. Mac: 
+``python3 -m pip install pygame``
+3. Linux:
+Same as windows.
 
-### 2. 死亡时倒带模式
-- 当玩家死亡且还有剩余回溯次数时，自动进入倒带模式
-- 屏幕变灰，不显示Game Over界面
+Ensure ``main.py`` is in the same directory as ``./data`` and execute  ``python main.py``.
 
-### 3. 空格键控制回溯
-- 按住空格键以设置的速度倒放历史
-- 松开空格键后，从当前倒放的帧恢复游戏控制
-
-### 4. 每局最多回溯3次
-- 限制每局游戏最多可回溯3次
-- UI左上角显示剩余回溯次数（格式：Rewinds: X/3）
-
-### 5. 玩家速度永久降低
-- 每次回溯后，玩家速度降低8%
-- 三次回溯后，速度变为初始速度的78%
-- UI左上角显示当前速度比例（格式：Speed: XX%）
-
-### 6. 倒带速度递减
-- 第1次回溯：3倍速倒放
-- 第2次回溯：2倍速倒放
-- 第3次回溯：1.5倍速倒放
-- 增加了游戏的时间压力
-
-## 游戏控制
-
-- **空格键**：跳跃（正常模式）/ 倒放历史（倒带模式）
-- **鼠标点击**：跳跃
-- **R键**：重新开始游戏（死亡时）
-
-## 技术实现
-
-- 使用Python 3.13和Pygame 2.6.1实现
-- 环形缓冲区使用列表实现，通过索引循环覆盖旧帧
-- 倒带模式通过恢复历史帧数据实现
-- UI显示使用Pygame的字体渲染功能
-- 屏幕变灰使用半透明表面实现
-
-## 安装和运行
-
-1. 克隆或下载项目到本地
-2. 安装依赖：`pip install pygame`
-3. 运行游戏：`python main.py`
-
-## 游戏截图
-
-游戏运行时，左上角会显示剩余回溯次数和当前速度比例，倒带模式下屏幕会变灰并显示提示信息。
-
-## 版权说明
-
-本项目基于原Flappuccino游戏修改，所有新增功能均按要求实现。
+## Contributing
+Pull requests are welcome! For major refactors, please open an issue first to discuss what you would like to improve. Feel free to create a fork of this repository and use the code for any noncommercial purposes.
