@@ -1,12 +1,17 @@
 import pygame, sys, time, random, colorsys, math
 from pygame.math import Vector2
 from pygame.locals import *
-from .player import Player
-from .background import Background
-from .button import Button
-from .bean import Bean
-from .utils import clamp
-from .utils import checkCollisions
+from player import Player
+from background import Background
+from button import Button
+from bean import Bean
+from utils import clamp
+from utils import checkCollisions
+
+# 导入新模块
+from event_bus import event_bus
+from achievement_system import achievement_system
+from notification_manager import notification_manager
 
 
 def main():
@@ -16,9 +21,12 @@ def main():
     pygame.display.set_caption('Flappuccino')
     pygame.display.set_icon(Bean().sprite)
     # get fonts
-    font = pygame.font.Font('data/fonts/font.otf', 100)
-    font_small = pygame.font.Font('data/fonts/font.otf', 32)
-    font_20 = pygame.font.Font('data/fonts/font.otf', 20)
+    font = pygame.font.SysFont('simhei', 100)
+    font_small = pygame.font.SysFont('simhei', 32)
+    font_20 = pygame.font.SysFont('simhei', 20)
+    
+    # 初始化通知管理器字体
+    notification_manager.init_fonts()
     # get some images
     shop = pygame.image.load('data/gfx/shop.png')
     shop_bg = pygame.image.load('data/gfx/shop_bg.png')
@@ -188,6 +196,10 @@ def main():
             DISPLAY.blit(deathMessage, (24, 8))
         
         height = round(-(player.position.y - startingHeight)/DISPLAY.get_height())
+        # 发布高度更新事件
+        event_bus.publish('height_update', height=height)
+        # 发布游戏更新事件
+        event_bus.publish('update', dt=dt)
  
         player.position.x += player.velocity.x*dt
         if player.position.x + player.currentSprite.get_size()[0] > 640:
@@ -201,6 +213,8 @@ def main():
         if jump and not dead:
             player.velocity.y = -flapForce
             pygame.mixer.Sound.play(flapfx)
+            # 发布跳跃事件
+            event_bus.publish('jump')
         player.position.y += player.velocity.y*dt
         player.velocity.y = clamp(player.velocity.y + player.acceleration*dt, -99999999999, 50)
 
@@ -208,6 +222,8 @@ def main():
         if health <= 0 and not dead:
             dead = True
             pygame.mixer.Sound.play(deadfx)
+            # 发布死亡事件
+            event_bus.publish('death')
             
 
         for bean in beans:
@@ -221,6 +237,8 @@ def main():
                 health = 100
                 bean.position.y -= DISPLAY.get_height() - random.randrange(0, 200)
                 bean.position.x = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width())
+                # 发布豆子收集事件
+                event_bus.publish('bean_collected')
 
         for button in buttons:
             buttonX,buttonY = 220 + (buttons.index(button)*125), 393
@@ -269,6 +287,10 @@ def main():
         bg[0].position = camOffset + round(player.position.y/DISPLAY.get_height())*DISPLAY.get_height()
         bg[1].position = bg[0].position + DISPLAY.get_height() 
         bg[2].position = bg[0].position - DISPLAY.get_height()
+        
+        # 更新和绘制通知
+        notification_manager.update(dt)
+        notification_manager.draw(DISPLAY)
         
         pygame.display.update()
         pygame.time.delay(10)
