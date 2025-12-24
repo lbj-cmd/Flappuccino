@@ -1,105 +1,111 @@
 import pygame
-from event_bus import EventBus
+from event_bus import event_bus
+
+class Notification:
+    def __init__(self, title, message, duration=3):
+        self.title = title
+        self.message = message
+        self.duration = duration
+        self.animation_time = 0.5
+        self.visible_time = duration - 2 * self.animation_time
+        self.start_time = None
+        self.state = 'hidden'  # hidden, entering, visible, exiting
 
 class NotificationManager:
-    _instance = None
-    _notification_queue = []
-    _current_notification = None
-    _notification_duration = 3000  # 3 seconds
-    _animation_duration = 500  # 0.5 seconds
-    _start_time = 0
-    _animation_state = 'idle'  # 'idle', 'entering', 'displaying', 'exiting'
-    _screen_width = 640
-    _screen_height = 480
-
-    def __new__(cls):
-        if cls._instance is None:
-            cls._instance = super(NotificationManager, cls).__new__(cls)
-            cls._instance._setup_event_listeners()
-            cls._instance._init_font()
-        return cls._instance
-
-    def _setup_event_listeners(self):
-        event_bus = EventBus()
-        event_bus.subscribe('achievement_unlocked', self._handle_achievement_unlocked)
-
-    def _init_font(self):
-        self._font = pygame.font.Font('data/fonts/font.otf', 24)
-        self._small_font = pygame.font.Font('data/fonts/font.otf', 16)
-
-    def _handle_achievement_unlocked(self, achievement):
-        notification = {
-            'type': 'achievement',
-            'title': '成就解锁!',
-            'message': f"{achievement['name']}: {achievement['description']}",
-            'icon': None,  # We can add icons later
-            'achievement_id': achievement['id']
-        }
-        self._notification_queue.append(notification)
-
-    def update(self, current_time):
-        if self._current_notification is None and self._notification_queue:
-            self._current_notification = self._notification_queue.pop(0)
-            self._start_time = current_time
-            self._animation_state = 'entering'
-        elif self._current_notification is not None:
-            elapsed_time = current_time - self._start_time
-            if self._animation_state == 'entering':
-                if elapsed_time >= self._animation_duration:
-                    self._animation_state = 'displaying'
-                    self._start_time = current_time
-            elif self._animation_state == 'displaying':
-                if elapsed_time >= self._notification_duration:
-                    self._animation_state = 'exiting'
-                    self._start_time = current_time
-            elif self._animation_state == 'exiting':
-                if elapsed_time >= self._animation_duration:
-                    self._current_notification = None
-                    self._animation_state = 'idle'
-
+    def __init__(self):
+        self.notifications = []
+        self.current_notification = None
+        self.font = None
+        self.font_small = None
+        self.setup_listeners()
+    
+    def init_fonts(self):
+        self.font = pygame.font.SysFont('simhei', 24)
+        self.font_small = pygame.font.SysFont('simhei', 16)
+    
+    def setup_listeners(self):
+        event_bus.subscribe('achievement_unlocked', self.on_achievement_unlocked)
+    
+    def on_achievement_unlocked(self, achievement):
+        title = "成就解锁!"
+        message = f"{achievement.name}: {achievement.description}"
+        self.add_notification(title, message)
+    
+    def add_notification(self, title, message, duration=3):
+        notification = Notification(title, message, duration)
+        self.notifications.append(notification)
+        if not self.current_notification:
+            self.next_notification()
+    
+    def next_notification(self):
+        if self.notifications:
+            self.current_notification = self.notifications.pop(0)
+            self.current_notification.start_time = pygame.time.get_ticks()
+            self.current_notification.state = 'entering'
+        else:
+            self.current_notification = None
+    
+    def update(self, dt):
+        if self.current_notification:
+            elapsed = (pygame.time.get_ticks() - self.current_notification.start_time) / 1000
+            
+            if self.current_notification.state == 'entering':
+                if elapsed >= self.current_notification.animation_time:
+                    self.current_notification.state = 'visible'
+                    self.current_notification.start_time = pygame.time.get_ticks()
+            
+            elif self.current_notification.state == 'visible':
+                if elapsed >= self.current_notification.visible_time:
+                    self.current_notification.state = 'exiting'
+                    self.current_notification.start_time = pygame.time.get_ticks()
+            
+            elif self.current_notification.state == 'exiting':
+                if elapsed >= self.current_notification.animation_time:
+                    self.current_notification = None
+                    self.next_notification()
+    
     def draw(self, display):
-        if self._current_notification is not None:
-            current_time = pygame.time.get_ticks()
-            elapsed_time = current_time - self._start_time
+        if self.current_notification:
+            elapsed = (pygame.time.get_ticks() - self.current_notification.start_time) / 1000
             
-            # Calculate animation progress
-            if self._animation_state == 'entering':
-                progress = min(elapsed_time / self._animation_duration, 1.0)
-                y_pos = -100 + progress * 120
-            elif self._animation_state == 'exiting':
-                progress = min(elapsed_time / self._animation_duration, 1.0)
-                y_pos = 20 - progress * 120
-            else:  # displaying
-                y_pos = 20
+            # 计算位置和透明度
+            if self.current_notification.state == 'entering':
+                progress = elapsed / self.current_notification.animation_time
+                y = -100 + progress * 100
+                alpha = int(progress * 255)
+            elif self.current_notification.state == 'visible':
+                y = 0
+                alpha = 255
+            elif self.current_notification.state == 'exiting':
+                progress = elapsed / self.current_notification.animation_time
+                y = progress * 100
+                alpha = int((1 - progress) * 255)
+            else:
+                return
             
-            # Create notification surface
-            title_surf = self._font.render(self._current_notification['title'], True, (255, 255, 255))
-            message_surf = self._small_font.render(self._current_notification['message'], True, (255, 255, 255))
+            # 创建通知框
+            title_surf = self.font.render(self.current_notification.title, True, (255, 255, 255))
+            message_surf = self.font_small.render(self.current_notification.message, True, (255, 255, 255))
             
-            padding = 10
-            width = max(title_surf.get_width(), message_surf.get_width()) + 2 * padding
-            height = title_surf.get_height() + message_surf.get_height() + 3 * padding
+            width = max(title_surf.get_width(), message_surf.get_width()) + 40
+            height = title_surf.get_height() + message_surf.get_height() + 30
             
-            notification_surf = pygame.Surface((width, height))
-            notification_surf.fill((0, 0, 0, 0))
-            notification_surf.set_colorkey((0, 0, 0, 0))
+            # 创建半透明背景
+            background = pygame.Surface((width, height), pygame.SRCALPHA)
+            background.fill((0, 0, 0, 180))
+            pygame.draw.rect(background, (255, 200, 0), background.get_rect(), 2)
             
-            # Draw background
-            background_surf = pygame.Surface((width, height))
-            background_surf.fill((50, 50, 50))
-            background_surf.set_alpha(200)
-            notification_surf.blit(background_surf, (0, 0))
+            # 绘制到屏幕
+            x = (display.get_width() - width) // 2
             
-            # Draw title and message
-            notification_surf.blit(title_surf, (padding, padding))
-            notification_surf.blit(message_surf, (padding, title_surf.get_height() + 2 * padding))
+            # 应用透明度
+            background.set_alpha(alpha)
+            title_surf.set_alpha(alpha)
+            message_surf.set_alpha(alpha)
             
-            # Draw border
-            pygame.draw.rect(notification_surf, (255, 215, 0), (0, 0, width, height), 2)
-            
-            # Position at top center
-            x_pos = (self._screen_width - width) // 2
-            display.blit(notification_surf, (x_pos, y_pos))
+            display.blit(background, (x, y))
+            display.blit(title_surf, (x + 20, y + 10))
+            display.blit(message_surf, (x + 20, y + 10 + title_surf.get_height() + 10))
 
-    def get_queue_size(self):
-        return len(self._notification_queue) + (1 if self._current_notification is not None else 0)
+# 创建全局通知管理器实例
+notification_manager = NotificationManager()

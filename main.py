@@ -7,9 +7,11 @@ from button import Button
 from bean import Bean
 from utils import clamp
 from utils import checkCollisions
-from event_bus import EventBus
-from achievement_manager import AchievementManager
-from notification_manager import NotificationManager
+
+# 导入新模块
+from event_bus import event_bus
+from achievement_system import achievement_system
+from notification_manager import notification_manager
 
 
 def main():
@@ -19,9 +21,12 @@ def main():
     pygame.display.set_caption('Flappuccino')
     pygame.display.set_icon(Bean().sprite)
     # get fonts
-    font = pygame.font.Font('data/fonts/font.otf', 100)
-    font_small = pygame.font.Font('data/fonts/font.otf', 32)
-    font_20 = pygame.font.Font('data/fonts/font.otf', 20)
+    font = pygame.font.SysFont('simhei', 100)
+    font_small = pygame.font.SysFont('simhei', 32)
+    font_20 = pygame.font.SysFont('simhei', 20)
+    
+    # 初始化通知管理器字体
+    notification_manager.init_fonts()
     # get some images
     shop = pygame.image.load('data/gfx/shop.png')
     shop_bg = pygame.image.load('data/gfx/shop_bg.png')
@@ -71,18 +76,6 @@ def main():
     framerate = 60
     last_time = time.time()
     splashScreenTimer = 0
-    # Initialize achievement system
-    achievement_manager = AchievementManager()
-    notification_manager = NotificationManager()
-    event_bus = EventBus()
-    # Game statistics for achievements
-    jump_count = 0
-    jump_streak = 0
-    last_jump_time = 0
-    bean_streak = 0
-    last_bean_time = 0
-    game_start_time = time.time()
-    max_speed = 0
     #splash screen
     # playing a sound
     pygame.mixer.Sound.play(flapfx)
@@ -151,7 +144,6 @@ def main():
         dt = time.time() - last_time
         dt *= 60
         last_time = time.time()
-        current_time = pygame.time.get_ticks()
         # again, get the position
         mouseX,mouseY = pygame.mouse.get_pos()
 
@@ -204,6 +196,10 @@ def main():
             DISPLAY.blit(deathMessage, (24, 8))
         
         height = round(-(player.position.y - startingHeight)/DISPLAY.get_height())
+        # 发布高度更新事件
+        event_bus.publish('height_update', height=height)
+        # 发布游戏更新事件
+        event_bus.publish('update', dt=dt)
  
         player.position.x += player.velocity.x*dt
         if player.position.x + player.currentSprite.get_size()[0] > 640:
@@ -217,25 +213,8 @@ def main():
         if jump and not dead:
             player.velocity.y = -flapForce
             pygame.mixer.Sound.play(flapfx)
-            # Update jump statistics
-            jump_count += 1
-            current_jump_time = time.time()
-            if current_jump_time - last_jump_time < 1:  # Within 1 second of last jump
-                jump_streak += 1
-            else:
-                jump_streak = 1
-            last_jump_time = current_jump_time
-            # Publish jump event
-            event_bus.publish('game_event', {
-                'event_type': 'jump',
-                'count': 1,
-                'total': jump_count
-            })
-            # Publish jump streak event
-            event_bus.publish('game_event', {
-                'event_type': 'jump_streak',
-                'streak': jump_streak
-            })
+            # 发布跳跃事件
+            event_bus.publish('jump')
         player.position.y += player.velocity.y*dt
         player.velocity.y = clamp(player.velocity.y + player.acceleration*dt, -99999999999, 50)
 
@@ -243,6 +222,8 @@ def main():
         if health <= 0 and not dead:
             dead = True
             pygame.mixer.Sound.play(deadfx)
+            # 发布死亡事件
+            event_bus.publish('death')
             
 
         for bean in beans:
@@ -256,24 +237,8 @@ def main():
                 health = 100
                 bean.position.y -= DISPLAY.get_height() - random.randrange(0, 200)
                 bean.position.x = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width())
-                # Update bean statistics
-                current_bean_time = time.time()
-                if current_bean_time - last_bean_time < 1:  # Within 1 second of last bean
-                    bean_streak += 1
-                else:
-                    bean_streak = 1
-                last_bean_time = current_bean_time
-                # Publish bean collect event
-                event_bus.publish('game_event', {
-                    'event_type': 'bean_collect',
-                    'count': 1,
-                    'total': beanCount
-                })
-                # Publish bean streak event
-                event_bus.publish('game_event', {
-                    'event_type': 'bean_streak',
-                    'streak': bean_streak
-                })
+                # 发布豆子收集事件
+                event_bus.publish('bean_collected')
 
         for button in buttons:
             buttonX,buttonY = 220 + (buttons.index(button)*125), 393
@@ -316,46 +281,16 @@ def main():
             for bean in beans:
                 bean.position.xy = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width()), beans.index(bean)*-200 - player.position.y
             pygame.mixer.Sound.play(upgradefx)
-            dead = False
-            # Reset game statistics for achievements
-            jump_count = 0
-            jump_streak = 0
-            last_jump_time = 0
-            bean_streak = 0
-            last_bean_time = 0
-            game_start_time = time.time()
-            max_speed = 0         
+            dead = False         
 
-        # Update game statistics and publish events
-        if not dead:
-            # Publish survival time event
-            survival_time = time.time() - game_start_time
-            event_bus.publish('game_event', {
-                'event_type': 'survival_time',
-                'time': survival_time
-            })
-            # Publish height event
-            event_bus.publish('game_event', {
-                'event_type': 'height',
-                'height': height
-            })
-            # Update and publish max speed event
-            current_speed = abs(player.velocity.x)
-            if current_speed > max_speed:
-                max_speed = current_speed
-                event_bus.publish('game_event', {
-                    'event_type': 'max_speed',
-                    'speed': max_speed
-                })
-
-        # Update notification manager
-        notification_manager.update(current_time)
-        # Draw notifications
-        notification_manager.draw(DISPLAY)
         
         bg[0].position = camOffset + round(player.position.y/DISPLAY.get_height())*DISPLAY.get_height()
         bg[1].position = bg[0].position + DISPLAY.get_height() 
         bg[2].position = bg[0].position - DISPLAY.get_height()
+        
+        # 更新和绘制通知
+        notification_manager.update(dt)
+        notification_manager.draw(DISPLAY)
         
         pygame.display.update()
         pygame.time.delay(10)
