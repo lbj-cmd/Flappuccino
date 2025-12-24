@@ -37,6 +37,26 @@ def main():
     # creating a new object player
     player = Player()
     beans = []
+    # 天赋系统
+    talents = [
+        {'name': 'Double Jump', 'description': '允许二段跳', 'icon': None, 'effect': 'double_jump', 'activated': False},
+        {'name': 'Magnet', 'description': '豆子会自动飞向玩家', 'icon': None, 'effect': 'magnet', 'activated': False},
+        {'name': 'Thick Skin', 'description': '抵挡一次死亡', 'icon': None, 'effect': 'thick_skin', 'activated': False},
+        {'name': 'Feather', 'description': '重力减半', 'icon': None, 'effect': 'feather', 'activated': False},
+        {'name': 'Speed Boost', 'description': '移动速度增加', 'icon': None, 'effect': 'speed_boost', 'activated': False},
+        {'name': 'Bean Magnet', 'description': '豆子吸引力增强', 'icon': None, 'effect': 'bean_magnet', 'activated': False},
+        {'name': 'Health Regen', 'description': '生命值自动恢复', 'icon': None, 'effect': 'health_regen', 'activated': False},
+        {'name': 'Jump Boost', 'description': '跳跃力量增加', 'icon': None, 'effect': 'jump_boost', 'activated': False},
+        {'name': 'Invincibility', 'description': '短暂无敌', 'icon': None, 'effect': 'invincibility', 'activated': False},
+        {'name': 'Score Multiplier', 'description': '分数翻倍', 'icon': None, 'effect': 'score_multiplier', 'activated': False}
+    ]
+    acquired_talents = []
+    card_drawing = False
+    current_cards = []
+    # 天赋效果相关变量
+    double_jump_available = False
+    thick_skin_used = False
+    gravity_scale = 1.0
     # getting 5 beans
     for i in range(5): beans.append(Bean())
     # now looping through the beans list
@@ -52,22 +72,6 @@ def main():
     flapForce = 3
     beanMultiplier = 5
     dead = False
-    pause_for_card = False
-    #天赋相关变量
-    talents = {
-        'Double Jump': {'description': '允许二段跳', 'effect': 'double_jump', 'unlocked': False, 'icon': 'flap_indicator.png'},
-        'Magnet': {'description': '豆子会自动飞向玩家', 'effect': 'magnet', 'unlocked': False, 'icon': 'beanup_indicator.png'},
-        'Thick Skin': {'description': '抵挡一次死亡', 'effect': 'thick_skin', 'unlocked': False, 'icon': 'null_indicator.png'},
-        'Feather': {'description': '重力减半', 'effect': 'feather', 'unlocked': False, 'icon': 'speed_indicator.png'}
-    }
-    current_cards = []
-    #加载天赋图标
-    talent_icons = {}
-    for talent_name, talent_info in talents.items():
-        talent_icons[talent_name] = pygame.image.load(f'data/gfx/{talent_info["icon"]}')
-    #天赋效果变量
-    double_jump_used = False
-    thick_skin_used = False
     # we need the framerate and then the time
     framerate = 60
     last_time = time.time()
@@ -157,26 +161,6 @@ def main():
             if event.type==QUIT:
                 pygame.quit()
                 sys.exit()
-        #处理跳跃
-        if jump and not dead and not pause_for_card:
-            #如果玩家在上升或在空中（velocity.y >= 0）
-            if player.velocity.y >= 0:
-                #如果有二段跳天赋且未使用，执行二段跳
-                if talents['Double Jump']['unlocked'] and not double_jump_used:
-                    player.velocity.y = -flapForce
-                    double_jump_used = True
-                    pygame.mixer.Sound.play(flapfx)
-                else:
-                    #如果没有二段跳天赋或已使用二段跳，执行普通跳跃
-                    player.velocity.y = -flapForce
-                    pygame.mixer.Sound.play(flapfx)
-            else:
-                #如果玩家在下降，重置二段跳状态（如果有二段跳天赋）
-                if talents['Double Jump']['unlocked']:
-                    double_jump_used = False
-                #执行普通跳跃（无论是否有二段跳天赋）
-                player.velocity.y = -flapForce
-                pygame.mixer.Sound.play(flapfx)
         
         camOffset = -player.position.y + DISPLAY.get_height()/2 - player.currentSprite.get_size()[1]/2
         
@@ -196,48 +180,83 @@ def main():
         pygame.draw.rect(DISPLAY,(81,48,20),(21,437,150*(health/100),25))
         beanCountDisplay = font_small.render(str(beanCount).zfill(7), True, (0,0,0))
         DISPLAY.blit(beanCountDisplay, (72, 394))
-        #绘制已解锁的天赋图标
-        icon_x = 10
-        icon_y = 10
-        icon_size = 30
-        for talent_name, talent_info in talents.items():
-            if talent_info['unlocked']:
-                icon = pygame.transform.scale(talent_icons[talent_name], (icon_size, icon_size))
-                DISPLAY.blit(icon, (icon_x, icon_y))
-                icon_x += icon_size + 5
         if dead:
             DISPLAY.blit(retry_button, (4, 4))
             deathMessage = font_small.render("RETRY", True, (0, 0, 0))
             DISPLAY.blit(deathMessage, (24, 8))
-        #绘制抽卡界面
-        if pause_for_card:
-            #半透明背景
-            overlay = pygame.Surface((640, 480))
-            overlay.set_alpha(200)
+        
+        # 显示已获得的天赋图标在左上角
+        icon_size = 30
+        icon_spacing = 10
+        start_x = 10
+        start_y = 10
+        
+        for i, talent in enumerate(acquired_talents):
+            icon_x = start_x + i * (icon_size + icon_spacing)
+            icon_y = start_y
+            
+            # 绘制天赋图标背景
+            pygame.draw.rect(DISPLAY, (100, 100, 100), (icon_x, icon_y, icon_size, icon_size))
+            pygame.draw.rect(DISPLAY, WHITE, (icon_x, icon_y, icon_size, icon_size), 2)
+            
+            # 绘制天赋名称（简化显示）
+            name_text = font_20.render(talent['name'][0], True, WHITE)
+            DISPLAY.blit(name_text, (icon_x + icon_size/2 - name_text.get_width()/2, icon_y + icon_size/2 - name_text.get_height()/2))
+        
+        # 显示抽卡UI
+        if card_drawing:
+            # 半透明背景
+            overlay = pygame.Surface((DISPLAY.get_width(), DISPLAY.get_height()))
+            overlay.set_alpha(128)
             overlay.fill((0, 0, 0))
             DISPLAY.blit(overlay, (0, 0))
-            #标题
-            title = font_small.render("选择天赋", True, (255, 255, 255))
-            DISPLAY.blit(title, (640/2 - title.get_width()/2, 100))
-            #绘制三张卡牌
+            
+            # 显示标题
+            title = font_small.render("选择一个天赋", True, WHITE)
+            DISPLAY.blit(title, (DISPLAY.get_width()/2 - title.get_width()/2, 100))
+            
+            # 显示三张卡牌
             card_width = 150
             card_height = 200
-            card_x = [640/2 - card_width*1.5 - 20, 640/2 - card_width/2, 640/2 + card_width + 20]
+            card_spacing = 20
+            start_x = DISPLAY.get_width()/2 - (card_width * 1.5 + card_spacing)
+            
             for i, card in enumerate(current_cards):
-                #卡牌背景
-                pygame.draw.rect(DISPLAY, (200, 200, 200), (card_x[i], 150, card_width, card_height))
-                pygame.draw.rect(DISPLAY, (0, 0, 0), (card_x[i], 150, card_width, card_height), 2)
-                #卡牌标题
-                card_title = font_20.render(card, True, (0, 0, 0))
-                DISPLAY.blit(card_title, (card_x[i] + card_width/2 - card_title.get_width()/2, 160))
-                #卡牌描述
-                card_desc = font_20.render(talents[card]['description'], True, (50, 50, 50))
-                DISPLAY.blit(card_desc, (card_x[i] + card_width/2 - card_desc.get_width()/2, 190))
-                #如果是已解锁的天赋，显示已解锁
-                if talents[card]['unlocked']:
-                    unlocked_text = font_20.render("已解锁", True, (0, 255, 0))
-                    DISPLAY.blit(unlocked_text, (card_x[i] + card_width/2 - unlocked_text.get_width()/2, 230))
+                card_x = start_x + i * (card_width + card_spacing)
+                card_y = DISPLAY.get_height()/2 - card_height/2
+                
+                # 绘制卡牌背景
+                pygame.draw.rect(DISPLAY, (100, 100, 100), (card_x, card_y, card_width, card_height))
+                pygame.draw.rect(DISPLAY, WHITE, (card_x, card_y, card_width, card_height), 2)
+                
+                # 绘制卡牌内容
+                name_text = font_20.render(card['name'], True, WHITE)
+                desc_text = font_20.render(card['description'], True, (200, 200, 200))
+                
+                DISPLAY.blit(name_text, (card_x + card_width/2 - name_text.get_width()/2, card_y + 20))
+                DISPLAY.blit(desc_text, (card_x + card_width/2 - desc_text.get_width()/2, card_y + 60))
+                
+                # 检测点击卡牌
+                if clicked and checkCollisions(mouseX, mouseY, 3, 3, card_x, card_y, card_width, card_height):
+                    # 激活天赋
+                    card['activated'] = True
+                    acquired_talents.append(card)
+                    pygame.mixer.Sound.play(upgradefx)
+                    
+                    # 结束抽卡
+                    card_drawing = False
+                    current_cards = []
         
+        # 更新天赋效果
+        # 二段跳天赋
+        double_jump_available = any(talent['effect'] == 'double_jump' and talent['activated'] for talent in talents)
+        
+        # 羽毛天赋：重力减半
+        if any(talent['effect'] == 'feather' and talent['activated'] for talent in talents):
+            gravity_scale = 0.5
+        else:
+            gravity_scale = 1.0
+            
         height = round(-(player.position.y - startingHeight)/DISPLAY.get_height())
  
         player.position.x += player.velocity.x*dt
@@ -249,21 +268,33 @@ def main():
             player.velocity.x = abs(player.velocity.x)
             player.currentSprite = player.rightSprite
             rotOffset = -5
+        # 处理跳跃逻辑
+        if jump and not dead:
+            if player.velocity.y >= 0 and double_jump_available:
+                # 二段跳
+                player.velocity.y = -flapForce
+                double_jump_available = False
+                pygame.mixer.Sound.play(flapfx)
+            elif player.velocity.y < 0:
+                # 普通跳跃
+                player.velocity.y = -flapForce
+                double_jump_available = True
+                pygame.mixer.Sound.play(flapfx)
         
-        #处理Feather天赋效果
-        acceleration = player.acceleration
-        if talents['Feather']['unlocked']:
-            acceleration *= 0.5
+        # 应用重力（考虑羽毛天赋）
         player.position.y += player.velocity.y*dt
-        player.velocity.y = clamp(player.velocity.y + acceleration*dt, -99999999999, 50)
+        player.velocity.y = clamp(player.velocity.y + player.acceleration*dt*gravity_scale, -99999999999, 50)
 
+        # 处理生命值逻辑
         health -= 0.2*dt
+        
+        # 处理死亡逻辑（考虑厚皮天赋）
         if health <= 0 and not dead:
-            if talents['Thick Skin']['unlocked'] and not thick_skin_used:
-                #使用Thick Skin天赋，恢复部分生命值
-                health = 50
+            if any(talent['effect'] == 'thick_skin' and talent['activated'] for talent in talents) and not thick_skin_used:
+                # 使用厚皮天赋
                 thick_skin_used = True
-                pygame.mixer.Sound.play(upgradefx) #播放升级音效表示使用了天赋
+                health = 100
+                pygame.mixer.Sound.play(upgradefx)
             else:
                 dead = True
                 pygame.mixer.Sound.play(deadfx)
@@ -273,16 +304,20 @@ def main():
             if bean.position.y + camOffset + 90 > DISPLAY.get_height():
                 bean.position.y -= DISPLAY.get_height()*2
                 bean.position.x = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width())
-            #处理Magnet天赋效果
-            if talents['Magnet']['unlocked']:
-                #计算豆子到玩家的距离
-                dx = player.position.x - bean.position.x
-                dy = player.position.y - bean.position.y
-                distance = math.sqrt(dx*dx + dy*dy)
-                if distance < 200: #只在一定范围内生效
-                    #豆子向玩家移动
-                    bean.position.x += dx * 0.05 * dt
-                    bean.position.y += dy * 0.05 * dt
+                
+            # 磁铁天赋效果：豆子自动飞向玩家
+            if any(talent['effect'] == 'magnet' and talent['activated'] for talent in talents):
+                # 计算豆子到玩家的向量
+                dx = player.position.x + player.currentSprite.get_width()/2 - (bean.position.x + bean.sprite.get_width()/2)
+                dy = player.position.y + player.currentSprite.get_height()/2 - (bean.position.y + bean.sprite.get_height()/2)
+                distance = math.sqrt(dx**2 + dy**2)
+                
+                # 如果豆子在一定范围内，向玩家移动
+                if distance < 200:
+                    speed = 5 * dt
+                    bean.position.x += dx/distance * speed
+                    bean.position.y += dy/distance * speed
+                
             if (checkCollisions(player.position.x, player.position.y, player.currentSprite.get_width(), player.currentSprite.get_height(), bean.position.x, bean.position.y, bean.sprite.get_width(), bean.sprite.get_height())):
                 dead = False
                 pygame.mixer.Sound.play(beanfx)
@@ -290,17 +325,13 @@ def main():
                 health = 100
                 bean.position.y -= DISPLAY.get_height() - random.randrange(0, 200)
                 bean.position.x = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width())
-                # Check if we need to pause for card
-                if beanCount >= 10:
-                    pause_for_card = True
-                    beanCount = 0
-                    #生成3张随机天赋卡牌
-                    available_talents = [name for name in talents if not talents[name]['unlocked']]
-                    if len(available_talents) >= 3:
-                        current_cards = random.sample(available_talents, 3)
-                    else:
-                        #如果可用天赋不足3个，用已解锁的补充
-                        current_cards = available_talents + random.sample([name for name in talents if talents[name]['unlocked']], 3 - len(available_talents))
+                
+                # 检查是否收集够10个豆子
+                if beanCount % 10 == 0 and not card_drawing:
+                    card_drawing = True
+                    beanCount = 0  # 豆子清零
+                    # 随机选择3张天赋卡牌
+                    current_cards = random.sample(talents, 3)
 
         if dead and clicked and checkCollisions(mouseX, mouseY, 3, 3, 4, 4, retry_button.get_width(), retry_button.get_height()):
             health = 100
@@ -317,24 +348,8 @@ def main():
                 bean.position.xy = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width()), beans.index(bean)*-200 - player.position.y
             pygame.mixer.Sound.play(upgradefx)
             dead = False         
-        #处理卡牌选择
-        if pause_for_card and clicked:
-            card_width = 150
-            card_height = 200
-            card_x = [640/2 - card_width*1.5 - 20, 640/2 - card_width/2, 640/2 + card_width + 20]
-            for i, card in enumerate(current_cards):
-                card_rect = pygame.Rect(card_x[i], 150, card_width, card_height)
-                if card_rect.collidepoint(mouseX, mouseY):
-                    #解锁天赋
-                    talents[card]['unlocked'] = True
-                    #播放音效
-                    pygame.mixer.Sound.play(upgradefx)
-                    #恢复游戏
-                    pause_for_card = False
-                    current_cards = []
-                    break
 
-
+        
         bg[0].position = camOffset + round(player.position.y/DISPLAY.get_height())*DISPLAY.get_height()
         bg[1].position = bg[0].position + DISPLAY.get_height() 
         bg[2].position = bg[0].position - DISPLAY.get_height()
