@@ -64,21 +64,24 @@ def main():
     flapForce = 3
     beanMultiplier = 5
     dead = False
+    
+    # 环形缓冲区实现
+    BUFFER_SIZE = 300
+    frame_buffer = []
+    buffer_index = 0
+    max_buffer_size = BUFFER_SIZE
+    
+    # 回溯相关变量
+    rewinding = False
+    rewind_index = 0
+    rewind_count = 0
+    max_rewinds = 3
+    speed_multiplier = 1.0
+    rewind_speed = 3.0
     # we need the framerate and then the time
     framerate = 60
     last_time = time.time()
     splashScreenTimer = 0
-    
-    # 环形缓冲区相关变量
-    buffer_size = 300
-    frame_buffer = []
-    buffer_index = 0
-    rewind_mode = False
-    rewind_frame = 0
-    rewind_speed = 3.0
-    rewind_available = 3
-    rewind_used = 0
-    speed_modifier = 1.0  # 初始速度比例100%
     #splash screen
     # playing a sound
     pygame.mixer.Sound.play(flapfx)
@@ -156,7 +159,19 @@ def main():
         # get events
         for event in pygame.event.get():
             if event.type==pygame.KEYDOWN and event.key==K_SPACE:
-                jump = True
+                if not dead and not rewinding:
+                    jump = True
+                elif dead and not rewinding and rewind_count < max_rewinds:
+                    # 死亡后按住空格键启动倒带模式
+                    rewinding = True
+                    rewind_index = len(frame_buffer) - 1
+                    # 根据回溯次数设置倒带速度
+                    if rewind_count == 0:
+                        rewind_speed = 3.0
+                    elif rewind_count == 1:
+                        rewind_speed = 2.0
+                    else:
+                        rewind_speed = 1.5
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 clicked = True
             if clicked and mouseY < DISPLAY.get_height() - 90:
@@ -165,53 +180,16 @@ def main():
                 pygame.quit()
                 sys.exit()
         
-        camOffset = -player.position.y + DISPLAY.get_height()/2 - player.currentSprite.get_size()[1]/2
+        # 倒带模式下需要按住空格键才继续倒带
+        if rewinding and not keys[K_SPACE]:
+            # 松开空格键，停止倒带
+            rewinding = False
+            rewind_count += 1
+            # 降低玩家速度8%
+            player.velocity.x *= 0.92
+            speed_multiplier = player.velocity.x / 3.0  # 3.0是初始速度
         
-        # 存储当前帧状态到环形缓冲区
-        if not rewind_mode:
-            # 记录玩家状态
-            player_state = {
-                'position_x': player.position.x,
-                'position_y': player.position.y,
-                'velocity_x': player.velocity.x,
-                'velocity_y': player.velocity.y,
-                'current_sprite': player.currentSprite,
-                'rotOffset': rotOffset,
-                'dead': dead,
-                'health': health,
-                'beanCount': beanCount,
-                'height': height,
-                'flapForce': flapForce,
-                'beanMultiplier': beanMultiplier
-            }
-            # 记录所有豆子状态
-            beans_state = []
-            for bean in beans:
-                bean_state = {
-                    'position_x': bean.position.x,
-                    'position_y': bean.position.y
-                }
-                beans_state.append(bean_state)
-            # 记录按钮状态
-            buttons_state = []
-            for button in buttons:
-                button_state = {
-                    'level': button.level,
-                    'price': button.price
-                }
-                buttons_state.append(button_state)
-            # 组合成完整帧状态
-            frame_state = {
-                'player': player_state,
-                'beans': beans_state,
-                'buttons': buttons_state
-            }
-            # 存储到环形缓冲区
-            if len(frame_buffer) < buffer_size:
-                frame_buffer.append(frame_state)
-            else:
-                frame_buffer[buffer_index] = frame_state
-                buffer_index = (buffer_index + 1) % buffer_size
+        camOffset = -player.position.y + DISPLAY.get_height()/2 - player.currentSprite.get_size()[1]/2
         
         DISPLAY.fill(WHITE)
         for o in bg:
@@ -239,112 +217,128 @@ def main():
             DISPLAY.blit(button.typeIndicatorSprite, (202 + (buttons.index(button)*125), 377))
         beanCountDisplay = font_small.render(str(beanCount).zfill(7), True, (0,0,0))
         DISPLAY.blit(beanCountDisplay, (72, 394))
-        # 显示剩余回溯次数（移到右上角）
-        rewindDisplay = font_small.render(f"Rewind: {rewind_available}/3", True, (0,0,0))
-        DISPLAY.blit(rewindDisplay, (500, 10))
-        # 显示当前速度比例（调整位置，避免与商店重合）
-        speedDisplay = font_small.render(f"Speed: {int(speed_modifier * 100)}%", True, (0,0,0))
-        DISPLAY.blit(speedDisplay, (480, 430))
-        # 倒带模式时屏幕变灰
-        if rewind_mode:
-            # 创建半透明灰色图层
-            gray_surface = pygame.Surface((640, 480))
-            gray_surface.fill((100, 100, 100))
-            gray_surface.set_alpha(100)
+        if dead:
+            # 倒带模式下不显示Game Over
+            if not rewinding:
+                DISPLAY.blit(retry_button, (4, 4))
+                deathMessage = font_small.render("RETRY", True, (0, 0, 0))
+                DISPLAY.blit(deathMessage, (24, 8))
+        
+        # 屏幕变灰效果（倒带模式下）
+        if rewinding:
+            # 创建一个半透明的灰色表面
+            gray_surface = pygame.Surface((DISPLAY.get_width(), DISPLAY.get_height()))
+            gray_surface.fill((128, 128, 128))
+            gray_surface.set_alpha(128)  # 半透明
             DISPLAY.blit(gray_surface, (0, 0))
-            # 显示倒带提示
-            rewindMessage = font_small.render("HOLD SPACE TO REWIND", True, (255, 255, 255))
-            DISPLAY.blit(rewindMessage, (640/2 - rewindMessage.get_width()/2, 480/2))
-        # 不显示Game Over，只在倒带模式显示提示
         
-        # 倒带模式处理
-        if rewind_mode:
-            # 按住空格键倒放（只有在有剩余次数时才允许）
-            if keys[K_SPACE] and rewind_available > 0:
-                # 计算倒放速度
-                if rewind_used == 0:
-                    rewind_speed = 3.0
-                elif rewind_used == 1:
-                    rewind_speed = 2.0
-                else:
-                    rewind_speed = 1.5
-                
-                # 倒放帧
-                rewind_frame = max(0, rewind_frame - int(rewind_speed))
-                if rewind_frame == 0:
-                    # 到达缓冲区开头
-                    rewind_mode = False
-                    dead = False
-                else:
-                    # 从缓冲区恢复状态
-                    frame_state = frame_buffer[rewind_frame]
-                    player.position.x = frame_state['player']['position_x']
-                    player.position.y = frame_state['player']['position_y']
-                    player.velocity.x = frame_state['player']['velocity_x'] * speed_modifier
-                    player.velocity.y = frame_state['player']['velocity_y']
-                    player.currentSprite = frame_state['player']['current_sprite']
-                    rotOffset = frame_state['player']['rotOffset']
-                    dead = frame_state['player']['dead']
-                    health = frame_state['player']['health']
-                    beanCount = frame_state['player']['beanCount']
-                    height = frame_state['player']['height']
-                    flapForce = frame_state['player']['flapForce']
-                    beanMultiplier = frame_state['player']['beanMultiplier']
-                    # 恢复豆子状态
-                    for i, bean in enumerate(beans):
-                        bean.position.x = frame_state['beans'][i]['position_x']
-                        bean.position.y = frame_state['beans'][i]['position_y']
-                    # 恢复按钮状态
-                    for i, button in enumerate(buttons):
-                        button.level = frame_state['buttons'][i]['level']
-                        button.price = frame_state['buttons'][i]['price']
+        # UI显示剩余回溯次数
+        rewinds_left = max_rewinds - rewind_count
+        rewind_text = font_20.render(f"Rewinds: {rewinds_left}/{max_rewinds}", True, (0, 0, 0))
+        DISPLAY.blit(rewind_text, (10, 10))
+        
+        # UI显示当前速度比例
+        speed_text = font_20.render(f"Speed: {int(speed_multiplier * 100)}%", True, (0, 0, 0))
+        DISPLAY.blit(speed_text, (10, 40))
+        
+        # 倒带模式下显示提示
+        if rewinding:
+            rewind_prompt = font_small.render("HOLD SPACE TO REWIND", True, (255, 0, 0))
+            DISPLAY.blit(rewind_prompt, (DISPLAY.get_width()/2 - rewind_prompt.get_width()/2, DISPLAY.get_height()/2 - 50))
+            rewind_release_prompt = font_20.render("RELEASE TO RESUME", True, (255, 0, 0))
+            DISPLAY.blit(rewind_release_prompt, (DISPLAY.get_width()/2 - rewind_release_prompt.get_width()/2, DISPLAY.get_height()/2))
+        
+        height = round(-(player.position.y - startingHeight)/DISPLAY.get_height())
+        
+        # 保存当前帧到环形缓冲区（非倒带状态下）
+        if not rewinding:
+            # 记录当前游戏状态
+            frame_data = {
+                'player_pos_x': player.position.x,
+                'player_pos_y': player.position.y,
+                'player_vel_x': player.velocity.x,
+                'player_vel_y': player.velocity.y,
+                'player_sprite': 'right' if player.currentSprite == player.rightSprite else 'left',
+                'player_rot_offset': rotOffset,
+                'health': health,
+                'dead': dead,
+                'bean_count': beanCount,
+                'beans': []
+            }
+            
+            # 保存所有豆子的位置
+            for bean in beans:
+                frame_data['beans'].append({
+                    'x': bean.position.x,
+                    'y': bean.position.y
+                })
+            
+            # 保存到环形缓冲区
+            if len(frame_buffer) < max_buffer_size:
+                frame_buffer.append(frame_data)
             else:
-                # 松开空格键，恢复控制
-                rewind_mode = False
-                dead = False
-                # 速度永久降低8%
-                speed_modifier *= 0.92
-                rewind_used += 1
-                rewind_available -= 1
-        else:
-            # 正常游戏逻辑
-            health -= 0.2*dt
-            if health <= 0 and not dead:
-                # 死亡时进入倒带模式（只有在有剩余次数时才允许）
-                if rewind_available > 0:
-                    dead = True
-                    rewind_mode = True
-                    rewind_frame = len(frame_buffer) - 1
-                    pygame.mixer.Sound.play(deadfx)
-                else:
-                    # 没有剩余回溯次数，直接游戏结束
-                    dead = True
-                    # 显示游戏结束提示
-                    gameOverMessage = font_small.render("GAME OVER", True, (255, 0, 0))
-                    DISPLAY.blit(gameOverMessage, (640/2 - gameOverMessage.get_width()/2, 480/2))
-                    pygame.display.update()
-                    pygame.time.delay(2000)
-        
-        # 只有在非倒带模式下才执行正常的玩家移动
-        if not rewind_mode and not dead:
-            height = round(-(player.position.y - startingHeight)/DISPLAY.get_height())
+                frame_buffer[buffer_index] = frame_data
+                buffer_index = (buffer_index + 1) % max_buffer_size
  
-            player.position.x += player.velocity.x*dt
-            if player.position.x + player.currentSprite.get_size()[0] > 640:
-                player.velocity.x = -abs(player.velocity.x)
-                player.currentSprite = player.leftSprite
-                rotOffset = 5
-            if player.position.x < 0:
-                player.velocity.x = abs(player.velocity.x)
-                player.currentSprite = player.rightSprite
-                rotOffset = -5
-            if jump and not dead:
-                player.velocity.y = -flapForce
-                pygame.mixer.Sound.play(flapfx)
-            player.position.y += player.velocity.y*dt
-            player.velocity.y = clamp(player.velocity.y + player.acceleration*dt, -99999999999, 50)
+        player.position.x += player.velocity.x*dt
+        if player.position.x + player.currentSprite.get_size()[0] > 640:
+            player.velocity.x = -abs(player.velocity.x)
+            player.currentSprite = player.leftSprite
+            rotOffset = 5
+        if player.position.x < 0:
+            player.velocity.x = abs(player.velocity.x)
+            player.currentSprite = player.rightSprite
+            rotOffset = -5
+        if jump and not dead:
+            player.velocity.y = -flapForce
+            pygame.mixer.Sound.play(flapfx)
+        player.position.y += player.velocity.y*dt
+        player.velocity.y = clamp(player.velocity.y + player.acceleration*dt, -99999999999, 50)
+
+        health -= 0.2*dt
+        if health <= 0 and not dead:
+            dead = True
+            pygame.mixer.Sound.play(deadfx)
+            
+            # 死亡后等待用户按住空格键启动倒带模式（如果还有剩余回溯次数）
+            if rewind_count < max_rewinds:
+                # 不自动启动倒带模式，等待用户输入
+                pass
+            else:
+                # 没有回溯次数，显示正常死亡界面
+                pass
             
 
+        # 倒带模式处理
+        if rewinding and len(frame_buffer) > 0:
+            # 倒放历史帧
+            if rewind_index >= 0:
+                # 获取当前要恢复的帧数据
+                frame_data = frame_buffer[rewind_index]
+                
+                # 恢复玩家状态
+                player.position.x = frame_data['player_pos_x']
+                player.position.y = frame_data['player_pos_y']
+                player.velocity.x = frame_data['player_vel_x']
+                player.velocity.y = frame_data['player_vel_y']
+                player.currentSprite = player.rightSprite if frame_data['player_sprite'] == 'right' else player.leftSprite
+                rotOffset = frame_data['player_rot_offset']
+                health = frame_data['health']
+                dead = frame_data['dead']
+                beanCount = frame_data['bean_count']
+                
+                # 恢复豆子状态
+                for i in range(len(beans)):
+                    if i < len(frame_data['beans']):
+                        beans[i].position.x = frame_data['beans'][i]['x']
+                        beans[i].position.y = frame_data['beans'][i]['y']
+                
+                # 根据倒带速度更新索引
+                rewind_index = max(0, rewind_index - int(rewind_speed))
+            else:
+                # 倒带到最开始的帧
+                rewind_index = 0
+        
         for bean in beans:
             if bean.position.y + camOffset + 90 > DISPLAY.get_height():
                 bean.position.y -= DISPLAY.get_height()*2
@@ -397,15 +391,16 @@ def main():
             for i in range(5): beans.append(Bean())
             for bean in beans:
                 bean.position.xy = random.randrange(0, DISPLAY.get_width() - bean.sprite.get_width()), beans.index(bean)*-200 - player.position.y
-            # 重置倒带相关变量
+            
+            # 重置回溯相关变量
             frame_buffer = []
             buffer_index = 0
-            rewind_mode = False
-            rewind_frame = 0
+            rewinding = False
+            rewind_index = 0
+            rewind_count = 0
+            speed_multiplier = 1.0
             rewind_speed = 3.0
-            rewind_available = 3
-            rewind_used = 0
-            speed_modifier = 1.0  # 重置速度比例为100%
+            
             pygame.mixer.Sound.play(upgradefx)
             dead = False         
 
